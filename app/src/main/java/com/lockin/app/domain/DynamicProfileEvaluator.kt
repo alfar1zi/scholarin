@@ -5,6 +5,8 @@ import com.lockin.app.data.local.MasteryNodeEntity
 import com.lockin.app.data.local.ScholarshipDocumentEntity
 import com.lockin.app.data.local.ScholarshipEntity
 import com.lockin.app.data.preferences.LockInSettings
+import java.time.Instant
+import java.time.temporal.ChronoUnit
 import kotlin.math.roundToInt
 
 data class DynamicApplicantProfile(
@@ -26,7 +28,10 @@ data class EvaluatedScholarship(
     val daysRemaining: Long,
     val readinessPercent: Int,
     val docsReadyCount: Int,
-    val docsTotalCount: Int
+    val docsTotalCount: Int,
+    val stagesDoneCount: Int = 0,
+    val stagesTotalCount: Int = 0,
+    val completionPercent: Int = readinessPercent
 )
 
 object DynamicProfileEvaluator {
@@ -49,7 +54,8 @@ object DynamicProfileEvaluator {
 
         val toeicScores = buildList {
             achievements.filter { it.category == "LANGUAGE_TOEIC" }.forEach { add(it.extractedScore.toInt()) }
-            uploadedDocs.filter { it.category == "LANGUAGE" && it.extractedScore != null && it.extractedScore >= 100.0 }
+            // TOEIC scores are 200..990 (keeps TOEFL iBT 60..120 strictly separate from TOEIC!)
+            uploadedDocs.filter { it.category == "LANGUAGE" && it.extractedScore != null && it.extractedScore >= 200.0 }
                 .forEach { add(it.extractedScore!!.toInt()) }
         }
         val maxToeic = toeicScores.maxOrNull() ?: 0
@@ -92,9 +98,19 @@ object DynamicProfileEvaluator {
         adaptiveReadinessPercent: Int? = null
     ): List<EvaluatedScholarship> {
         val profile = buildProfile(documents, achievements, settings)
-        val hasFreshIeltsAchievement = achievements.any { it.category == "LANGUAGE_IELTS" && it.createdAtEpoch > 1774742400000L }
+        // Only treat an uploaded IELTS certificate as renewed if its text/title indicates a post-2025 test date (2026/2027/2028)
+        // rather than relying on upload timestamp (uploading the old March 2025 IELTS in 2026 still expires on 29 Mar 2027).
+        val hasFreshIeltsAchievement = achievements.any { ach ->
+            ach.category == "LANGUAGE_IELTS" && run {
+                val meta = "${ach.title} ${ach.verificationSummary}".lowercase()
+                val mentionsOld2025 = meta.contains("2025") || meta.contains("2024")
+                val mentionsRenewed = Regex("\\b(202[6-9]|203\\d|retake|baru|renewed)\\b").containsMatchIn(meta)
+                !mentionsOld2025 && (mentionsRenewed || ach.extractedScore >= 6.0)
+            }
+        }
         val ieltsExpired = profile.verifiedIelts > 0.0 && !hasFreshIeltsAchievement && nowEpoch > BASELINE_IELTS_EXPIRY_EPOCH
         val effectiveIelts = if (ieltsExpired) 0.0 else profile.verifiedIelts
+        val todayWib = Instant.ofEpochMilli(nowEpoch).atZone(WibTimeConverter.WIB_ZONE).toLocalDate()
 
         val mathNodes = masteryNodes.filter { it.pillar == "MATH" }
         val mathProgress = if (mathNodes.isEmpty()) 0.0 else mathNodes.map { node ->
@@ -166,17 +182,40 @@ object DynamicProfileEvaluator {
             }
 
             val holisticRatio = (profile.achievementBonusPoints / 40.0).coerceIn(0.0, 1.0)
-            val readiness = ((docRatio * 0.50) + (academicReadinessRatio * 0.35) + (holisticRatio * 0.15)) * 100.0
-            val days = if (sch.deadlineEpoch > 0L) ((sch.deadlineEpoch - nowEpoch) / 86_400_000L) else -1L
+            val rawReadiness = ((docRatio * 0.50) + (academicReadinessRatio * 0.35) + (holisticRatio * 0.15)) * 100.0
+            // Never display misleadingly high readiness (>45%) on scholarships whose mandatory eligibility gates are not met
+            val readinessPct = if (eligibleNow) {
+                rawReadiness.roundToInt().coerceIn(0, 100)
+            } else {
+                minOf(rawReadiness.roundToInt(), 45).coerceIn(0, 45)
+            }
+
+            // Single source of truth for stage progress + completion % shared across ScholarshipsScreen AND Widgets (zero doc double-counting)
+            val stageCompletedMatches = Regex("\"completed\"\\s*:\\s*(true|false)").findAll(sch.stagesJson).toList()
+            val stagesTotal = stageCompletedMatches.size
+            val stagesDone = stageCompletedMatches.count { it.groupValues[1] == "true" }
+            val stageRatio = if (stagesTotal == 0) 0.0 else stagesDone.toDouble() / stagesTotal.toDouble()
+            val completionPct = ((docRatio * 45.0) + (stageRatio * 35.0) + (academicReadinessRatio * 20.0))
+                .roundToInt()
+                .coerceIn(0, 100)
+
+            // Exact WIB calendar day delta so an expired deadline is immediately < 0 (never stuck at H-0 for 24h)
+            val days = if (sch.deadlineEpoch > 0L) {
+                val deadlineWib = Instant.ofEpochMilli(sch.deadlineEpoch).atZone(WibTimeConverter.WIB_ZONE).toLocalDate()
+                ChronoUnit.DAYS.between(todayWib, deadlineWib)
+            } else -1L
 
             EvaluatedScholarship(
                 scholarship = sch,
                 isEligibleNow = eligibleNow,
                 dynamicGateMessage = gateMessage,
                 daysRemaining = days,
-                readinessPercent = readiness.roundToInt().coerceIn(0, 100),
+                readinessPercent = readinessPct,
                 docsReadyCount = readyDocs,
-                docsTotalCount = relDocs.size
+                docsTotalCount = relDocs.size,
+                stagesDoneCount = stagesDone,
+                stagesTotalCount = stagesTotal,
+                completionPercent = completionPct
             )
         }
     }

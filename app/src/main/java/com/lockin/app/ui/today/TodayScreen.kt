@@ -223,7 +223,7 @@ fun TodayScreen(
                 ) {
                     val effectivePhaseMode = if (state.timer.isRunning) state.timer.mode else "DEEP_WORK"
                     OpalFocusOrb(
-                        isActive = shieldActive,
+                        isActive = state.timer.isRunning || shieldActive,
                         progress = timerProgress,
                         phaseMode = effectivePhaseMode,
                         centerLabel = if (state.timer.isRunning) {
@@ -633,7 +633,6 @@ fun TodayScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -644,7 +643,7 @@ fun TodayScreen(
                 }
                 Text(plan.headlineGuidance, style = MaterialTheme.typography.bodyMedium, color = LockInColors.Muted)
 
-                plan.skillStates.take(8).forEach { sk ->
+                plan.skillStates.forEach { sk ->
                     val isLocked = !sk.prerequisitesMet
                     val isUnmeasured = !sk.hasRealPractice && sk.attemptsCount == 0
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -895,7 +894,8 @@ fun TodayScreen(
                                             .background(LockInColors.SurfaceAlt)
                                             .clickable {
                                                 updateDraft(draftBlocks.mapIndexed { i, b ->
-                                                    if (i == idx) b.copy(startMinuteOfDay = (b.startMinuteOfDay + 15).coerceAtMost(23 * 60)) else b
+                                                    val maxStart = (24 * 60 - b.durationMinutes).coerceAtLeast(300)
+                                                    if (i == idx) b.copy(startMinuteOfDay = (b.startMinuteOfDay + 15).coerceAtMost(maxStart)) else b
                                                 })
                                             }
                                             .padding(horizontal = 12.dp, vertical = 7.dp)

@@ -45,6 +45,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,6 +80,9 @@ private data class WidgetDeepLink(
     val tab: Int,
     val focusSubTab: Int? = null,
     val nodeId: String? = null,
+    val problemSeed: Long? = null,
+    val problemLevel: Int? = null,
+    val openCanvas: Boolean = false,
     val nonce: Long = System.nanoTime()
 )
 
@@ -125,10 +129,27 @@ class MainActivity : ComponentActivity() {
             incoming.getIntExtra(WidgetIntentExtras.EXTRA_FOCUS_SUBTAB, 0).coerceIn(0, 3)
         } else null
         val nodeId = incoming.getStringExtra(WidgetIntentExtras.EXTRA_NODE_ID)
-        pendingWidgetLink.value = WidgetDeepLink(tab = tab, focusSubTab = subTab, nodeId = nodeId)
+        val problemSeed = if (incoming.hasExtra(WidgetIntentExtras.EXTRA_PROBLEM_SEED)) {
+            incoming.getLongExtra(WidgetIntentExtras.EXTRA_PROBLEM_SEED, 0L)
+        } else null
+        val problemLevel = if (incoming.hasExtra(WidgetIntentExtras.EXTRA_PROBLEM_LEVEL)) {
+            incoming.getIntExtra(WidgetIntentExtras.EXTRA_PROBLEM_LEVEL, 1).coerceIn(1, 4)
+        } else null
+        val openCanvas = incoming.getBooleanExtra(WidgetIntentExtras.EXTRA_OPEN_CANVAS, false)
+        pendingWidgetLink.value = WidgetDeepLink(
+            tab = tab,
+            focusSubTab = subTab,
+            nodeId = nodeId,
+            problemSeed = problemSeed,
+            problemLevel = problemLevel,
+            openCanvas = openCanvas
+        )
         incoming.removeExtra(WidgetIntentExtras.EXTRA_TAB)
         incoming.removeExtra(WidgetIntentExtras.EXTRA_FOCUS_SUBTAB)
         incoming.removeExtra(WidgetIntentExtras.EXTRA_NODE_ID)
+        incoming.removeExtra(WidgetIntentExtras.EXTRA_PROBLEM_SEED)
+        incoming.removeExtra(WidgetIntentExtras.EXTRA_PROBLEM_LEVEL)
+        incoming.removeExtra(WidgetIntentExtras.EXTRA_OPEN_CANVAS)
     }
 }
 
@@ -148,16 +169,22 @@ private fun LockInRoot(
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var openBlockerDirectly by rememberSaveable { mutableIntStateOf(0) }
     val snackbarHostState = remember { SnackbarHostState() }
+    val tabStateHolder = rememberSaveableStateHolder()
 
     LaunchedEffect(widgetLink?.nonce) {
         val link = widgetLink ?: return@LaunchedEffect
+        vm.closeScratchpad()
+        vm.closeDiagnostic()
         openBlockerDirectly = 0
         selectedTab = link.tab
         if (link.tab == 1 && link.focusSubTab != null) {
             vm.requestFocusNavigation(
                 FocusNavigationRequest(
                     subTab = link.focusSubTab,
-                    nodeId = link.nodeId
+                    nodeId = link.nodeId,
+                    problemSeed = link.problemSeed,
+                    problemLevel = link.problemLevel,
+                    openCanvas = link.openCanvas
                 )
             )
         }
@@ -222,6 +249,20 @@ private fun LockInRoot(
                 vm = vm,
                 onBack = { openBlockerDirectly = 0 }
             )
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(16.dp)
+            ) { data ->
+                Snackbar(
+                    snackbarData = data,
+                    shape = RoundedCornerShape(16.dp),
+                    containerColor = LockInColors.Ink,
+                    contentColor = LockInColors.SurfacePure,
+                    actionColor = Color(0xFF7BA190)
+                )
+            }
         }
         return
     }
@@ -259,18 +300,20 @@ private fun LockInRoot(
                 },
                 label = "mainTabTransition"
             ) { tab ->
-                when (tab) {
-                    0 -> TodayScreen(
-                        state = state,
-                        vm = vm,
-                        onNavigateToFocus = { selectedTab = 1 },
-                        onNavigateToBlocker = { openBlockerDirectly = 1 },
-                        onNavigateToScholarships = { selectedTab = 3 }
-                    )
-                    1 -> FocusScreen(state = state, vm = vm)
-                    2 -> MasteryScreen(state = state, vm = vm, onNavigateToFocus = { selectedTab = 1 })
-                    3 -> ScholarshipsScreen(state = state, vm = vm)
-                    4 -> RecapScreen(state = state, vm = vm, onOpenBlocker = { openBlockerDirectly = 1 })
+                tabStateHolder.SaveableStateProvider(key = tab) {
+                    when (tab) {
+                        0 -> TodayScreen(
+                            state = state,
+                            vm = vm,
+                            onNavigateToFocus = { selectedTab = 1 },
+                            onNavigateToBlocker = { openBlockerDirectly = 1 },
+                            onNavigateToScholarships = { selectedTab = 3 }
+                        )
+                        1 -> FocusScreen(state = state, vm = vm)
+                        2 -> MasteryScreen(state = state, vm = vm, onNavigateToFocus = { selectedTab = 1 })
+                        3 -> ScholarshipsScreen(state = state, vm = vm)
+                        4 -> RecapScreen(state = state, vm = vm, onOpenBlocker = { openBlockerDirectly = 1 })
+                    }
                 }
             }
         }

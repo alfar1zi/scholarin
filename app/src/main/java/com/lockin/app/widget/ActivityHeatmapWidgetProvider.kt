@@ -46,7 +46,8 @@ class ActivityHeatmapWidgetProvider : AppWidgetProvider() {
                 nowEpoch = now,
                 sessions = sessions,
                 attempts = attempts,
-                oralRecordings = oral
+                oralRecordings = oral,
+                weekColumns = 18
             )
 
             val mascotBmp = WidgetStickerRenderer.renderMascotSticker(context, data.mood, sizePx = 112, tiltDeg = -6f)
@@ -57,18 +58,20 @@ class ActivityHeatmapWidgetProvider : AppWidgetProvider() {
                 rv.setImageViewBitmap(R.id.img_activity_mascot, mascotBmp)
                 rv.setImageViewBitmap(R.id.img_activity_heatmap, heatmapBmp)
                 rv.setTextViewText(R.id.txt_activity_title, "Study Activity")
-                rv.setTextViewText(R.id.txt_activity_sub, "${data.totalContributions} aktivitas · 12 minggu")
+                rv.setTextViewText(R.id.txt_activity_sub, "${data.totalContributions} aktivitas · 18 minggu")
                 rv.setTextViewText(R.id.txt_activity_vibe, data.vibeTag)
                 rv.setTextViewText(R.id.txt_activity_streak, "${data.streakDays}d")
 
                 val openRecap = ScholarinWidgetUpdater.buildDeepLinkPendingIntent(
                     context = context,
-                    requestCode = 7100 + id,
+                    requestCode = 71000 + id,
                     tab = 4
                 )
                 rv.setOnClickPendingIntent(R.id.widget_activity_root, openRecap)
                 appWidgetManager.updateAppWidget(id, rv)
             }
+            runCatching { mascotBmp.recycle() }
+            runCatching { heatmapBmp.recycle() }
         }
     }
 }

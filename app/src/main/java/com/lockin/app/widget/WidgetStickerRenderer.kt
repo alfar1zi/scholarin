@@ -100,16 +100,26 @@ object WidgetStickerRenderer {
     }
 
     /**
-     * GitHub-style 12-week x 7-day Contribution Activity Heatmap graphic with rounded squircle cells,
-     * month labels, Today ring marker, pastel washi tape decoration, and 4-point sparkles.
-     * Output: 620x208 ARGB_8888 (~515 KB, safely below 1 MB RemoteViews IPC ceiling).
+     * GitHub-style Contribution Activity Heatmap graphic with crisp square cells,
+     * dynamic width-filling layout (>90% width utilization), month labels, Today ring, and washi tape.
      */
     fun renderActivityHeatmap(
         context: Context,
         data: ActivityWidgetData
     ): Bitmap {
-        val w = 620
-        val h = 208
+        val weekCount = data.weeks.size.coerceAtLeast(1)
+        val cellSize = 22f
+        val gap = 5.5f
+        val pitch = cellSize + gap
+        val leftPad = 38f
+        val rightPad = 18f
+        val topPad = 34f
+        val bottomPad = 34f
+
+        val gridW = weekCount * cellSize + (weekCount - 1) * gap
+        val gridH = 7 * cellSize + 6 * gap
+        val w = (leftPad + gridW + rightPad).toInt().coerceAtLeast(360)
+        val h = (topPad + gridH + bottomPad).toInt().coerceAtLeast(210)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
 
@@ -118,44 +128,27 @@ object WidgetStickerRenderer {
 
         // Subtle rounded inner linen plate
         val platePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = COL_PAPER_ALT }
-        val plateRect = RectF(4f, 4f, w - 4f, h - 4f)
-        c.drawRoundRect(plateRect, 22f, 22f, platePaint)
+        val plateRect = RectF(3f, 3f, w - 3f, h - 3f)
+        c.drawRoundRect(plateRect, 20f, 20f, platePaint)
 
         // Subtle dot-grid texture
-        drawDotGrid(c, 16f, 16f, w - 16f, h - 16f, 22f, Color.parseColor("#E3E7DD"))
+        drawDotGrid(c, 14f, 14f, w - 14f, h - 14f, 22f, Color.parseColor("#E3E7DD"))
 
         // Playful tilted pastel washi tape strip in top-right corner
-        drawWashiTape(c, w - 64f, 18f, 92f, 20f, 14f, COL_BUTTER)
+        drawWashiTape(c, w - 58f, 16f, 88f, 18f, 14f, COL_BUTTER)
 
-        val weekCount = data.weeks.size.coerceAtLeast(1)
-        val leftPad = 34f
-        val rightPad = 18f
-        val topPad = 32f
-        val bottomPad = 32f
-
-        val availW = w - leftPad - rightPad
-        val availH = h - topPad - bottomPad
-        val gap = 6f
-        val cellSize = min(
-            (availW - gap * (weekCount - 1)) / weekCount,
-            (availH - gap * 6) / 7f
-        ).coerceIn(12f, 22f)
-        val pitch = cellSize + gap
-
-        // Center grid horizontally inside available band
-        val gridTotalW = weekCount * cellSize + (weekCount - 1) * gap
-        val startX = leftPad + ((availW - gridTotalW) / 2f).coerceAtLeast(0f)
-        val startY = topPad + ((availH - (7 * cellSize + 6 * gap)) / 2f).coerceAtLeast(0f)
+        val startX = leftPad
+        val startY = topPad
 
         // Month labels across top
         val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COL_MUTED
-            textSize = 16f
+            textSize = 18f
             typeface = tfSemi
         }
         data.monthLabels.forEach { (colIdx, monthStr) ->
             val x = startX + colIdx * pitch
-            if (x < w - 54f) {
+            if (x < w - 58f) {
                 c.drawText(monthStr, x, topPad - 10f, labelPaint)
             }
         }
@@ -163,19 +156,19 @@ object WidgetStickerRenderer {
         // Day-of-week labels on left (Sen, Rab, Jum)
         val dayPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COL_SUBTLE
-            textSize = 14f
+            textSize = 16f
             typeface = tfMed
         }
         listOf(0 to "S", 2 to "R", 4 to "J").forEach { (rowIdx, ch) ->
             val y = startY + rowIdx * pitch + cellSize * 0.78f
-            c.drawText(ch, startX - 20f, y, dayPaint)
+            c.drawText(ch, startX - 24f, y, dayPaint)
         }
 
         val cellPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         val todayRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 2.6f
-            color = Color.parseColor("#C77B5B") // Warm terracotta highlight ring on Today!
+            strokeWidth = 2.8f
+            color = Color.parseColor("#C77B5B")
         }
 
         data.weeks.forEachIndexed { colIdx, week ->
@@ -188,36 +181,36 @@ object WidgetStickerRenderer {
                 c.drawRoundRect(rect, 5.5f, 5.5f, cellPaint)
                 if (cell.isToday) {
                     c.drawRoundRect(
-                        RectF(cx - 1.5f, cy - 1.5f, cx + cellSize + 1.5f, cy + cellSize + 1.5f),
+                        RectF(cx - 1.8f, cy - 1.8f, cx + cellSize + 1.8f, cy + cellSize + 1.8f),
                         6.5f, 6.5f, todayRingPaint
                     )
                 }
             }
         }
 
-        // Bottom legend: "Santai [][][][][] Gaspol" + playful sparkles
-        val legendY = h - 12f
+        // Bottom legend
+        val legendY = h - 11f
         val legendPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COL_SUBTLE
-            textSize = 14f
+            textSize = 16f
             typeface = tfMed
         }
         c.drawText("${data.activeDaysCount} hari aktif · ${data.totalMinutes30d / 60}j ${data.totalMinutes30d % 60}m (30h)", startX, legendY, legendPaint)
 
-        val legBox = 12f
-        val legGap = 4f
-        var lx = w - rightPad - 50f - (5 * legBox + 4 * legGap)
-        c.drawText("Min", lx - 32f, legendY, legendPaint)
+        val legBox = 14f
+        val legGap = 4.5f
+        var lx = w - rightPad - 48f - (5 * legBox + 4 * legGap)
+        c.drawText("Min", lx - 36f, legendY, legendPaint)
         for (i in 0..4) {
             cellPaint.color = HEATMAP_RAMP[i]
-            c.drawRoundRect(RectF(lx, legendY - 11f, lx + legBox, legendY + 1f), 3.5f, 3.5f, cellPaint)
+            c.drawRoundRect(RectF(lx, legendY - 12f, lx + legBox, legendY + 2f), 3.5f, 3.5f, cellPaint)
             lx += legBox + legGap
         }
         c.drawText("Max", lx + 4f, legendY, legendPaint)
 
         // Cute 4-point Gen-Z sparkles in top-right area
-        drawSparkle(c, w - 26f, 34f, 8f, COL_SAGE)
-        drawSparkle(c, w - 42f, 22f, 5f, Color.parseColor("#D49B4B"))
+        drawSparkle(c, w - 24f, 32f, 8f, COL_SAGE)
+        drawSparkle(c, w - 40f, 20f, 5f, Color.parseColor("#D49B4B"))
 
         return bmp
     }
@@ -398,18 +391,18 @@ object WidgetStickerRenderer {
         }
         val pctP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COL_INK
-            textSize = 31f
+            textSize = 34f
             typeface = tfBold
             textAlign = Paint.Align.CENTER
         }
         c.drawText("${data.readinessPercent}%", rx, ry + 8f, pctP)
         val bktLbl = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COL_MUTED
-            textSize = 14f
+            textSize = 16f
             typeface = tfSemi
             textAlign = Paint.Align.CENTER
         }
-        c.drawText("BKT", rx, ry + 26f, bktLbl)
+        c.drawText("BKT", rx, ry + 28f, bktLbl)
 
         // 6. Playful Mood Sticker Speech Pill
         val (moodBg, moodFg) = when (data.mood) {
@@ -420,18 +413,18 @@ object WidgetStickerRenderer {
         }
         drawTiltedStickerPill(
             canvas = c,
-            centerX = 118f,
-            centerY = 236f,
+            centerX = 124f,
+            centerY = 234f,
             text = data.moodLine,
             bgColor = moodBg,
             textColor = moodFg,
             tiltDeg = -2.5f,
             tf = tfBold,
-            textSize = 18f
+            textSize = 20f
         )
 
         // 7. Bottom Info Strip (Today's Minutes + Next WIB Window)
-        val stripRect = RectF(24f, 268f, size - 24f, size - 24f)
+        val stripRect = RectF(22f, 266f, size - 22f, size - 20f)
         val stripPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FFFFFFFF") }
         c.drawRoundRect(stripRect, 22f, 22f, stripPaint)
         val stripBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -443,18 +436,18 @@ object WidgetStickerRenderer {
 
         val titleP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COL_INK
-            textSize = 21f
+            textSize = 23f
             typeface = tfBold
         }
-        val truncTitle = if (data.focusHeadline.length > 18) data.focusHeadline.take(17) + "…" else data.focusHeadline
-        c.drawText(truncTitle, 40f, 300f, titleP)
+        val truncTitle = if (data.focusHeadline.length > 17) data.focusHeadline.take(16) + "…" else data.focusHeadline
+        c.drawText(truncTitle, 38f, 300f, titleP)
 
         val metaP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = COL_MUTED
-            textSize = 16f
+            textSize = 18f
             typeface = tfMed
         }
-        c.drawText("Hari ini ${data.todayMinutes}m · ${data.nextWindowLabel}", 40f, 324f, metaP)
+        c.drawText("Hari ini ${data.todayMinutes}m · ${data.nextWindowLabel}", 38f, 326f, metaP)
 
         // 8. Gen-Z Sparkles around mascot & ring
         drawSparkle(c, 38f, 84f, 10f, Color.parseColor("#E3B24C"))

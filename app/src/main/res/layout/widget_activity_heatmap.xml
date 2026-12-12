@@ -15,10 +15,11 @@
 
         <ImageView
             android:id="@+id/img_activity_mascot"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
             android:contentDescription="@string/app_name"
-            android:scaleType="fitCenter" />
+            android:scaleType="fitCenter"
+            android:src="@drawable/logo_lockin" />
 
         <LinearLayout
             android:layout_width="0dp"
@@ -45,7 +46,7 @@
                 android:ellipsize="end"
                 android:fontFamily="@font/inter_medium"
                 android:maxLines="1"
-                android:text="12 minggu terakhir · Scholarin"
+                android:text="18 minggu terakhir · Scholarin"
                 android:textColor="#556157"
                 android:textSize="10.5sp" />
         </LinearLayout>

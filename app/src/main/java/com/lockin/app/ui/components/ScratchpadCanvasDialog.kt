@@ -14,8 +14,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -389,6 +391,8 @@ fun ScratchpadCanvasDialog(
                                         if (drawing && pts.isNotEmpty()) {
                                             strokes.add(InkStroke(pts.toList(), isEraser = isEraserMode))
                                             if (isEraserMode) erasesCount++
+                                            // Invalidate stale OCR analysis whenever ink changes so "Simpan" always re-analyzes fresh work
+                                            analysisResult = null
                                             persistDraft()
                                         }
                                         activePoints = emptyList()
@@ -396,13 +400,20 @@ fun ScratchpadCanvasDialog(
                                     }
 
                                     if (pressedChanges.size >= 2) {
-                                        // Multi-touch -> zoom & pan cleanly without leaving stray dots
+                                        // Multi-touch -> zoom around gesture centroid & pan cleanly without leaving stray dots
                                         drawing = false
                                         activePoints = emptyList()
                                         val zoomChange = event.calculateZoom()
                                         val panChange = event.calculatePan()
-                                        zoom = (zoom * zoomChange).coerceIn(0.6f, 4.0f)
-                                        pan += panChange
+                                        val centroid = event.calculateCentroid(useCurrent = true)
+                                        val oldZoom = zoom
+                                        val newZoom = (oldZoom * zoomChange).coerceIn(0.6f, 4.0f)
+                                        if (centroid != Offset.Unspecified && oldZoom > 0f) {
+                                            pan = centroid - (centroid - pan) * (newZoom / oldZoom) + panChange
+                                        } else {
+                                            pan += panChange
+                                        }
+                                        zoom = newZoom
                                         event.changes.forEach { it.consume() }
                                     } else if (drawing) {
                                         val p = pressedChanges.first()
@@ -490,7 +501,7 @@ fun ScratchpadCanvasDialog(
                         }
                     }
 
-                    // Bottom-right quick tool strip inside canvas
+                    // Floating quick tool strip inside canvas (consumes stray taps so toolbar never leaks ink onto canvas)
                     Row(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
@@ -498,6 +509,10 @@ fun ScratchpadCanvasDialog(
                             .clip(RoundedCornerShape(50))
                             .background(LockInColors.SurfaceGlass)
                             .border(1.dp, LockInColors.Hairline, RoundedCornerShape(50))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) {}
                             .padding(horizontal = 8.dp, vertical = 5.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -525,8 +540,8 @@ fun ScratchpadCanvasDialog(
                                 .clip(CircleShape)
                                 .clickable {
                                     if (strokes.isNotEmpty()) {
-                                        val removed = strokes.removeAt(strokes.lastIndex)
-                                        if (!removed.isEraser) erasesCount++
+                                        strokes.removeAt(strokes.lastIndex)
+                                        analysisResult = null
                                         persistDraft()
                                     }
                                 }

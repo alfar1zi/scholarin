@@ -54,7 +54,7 @@ class GeminiAiCoach(
             systemInstruction = "Jawab sangat singkat dalam Bahasa Indonesia tanpa markdown berlebihan.",
             userPrompt = "Balas persis satu kalimat: Koneksi Gemini 2.5 Flash untuk Scholarin aktif dan siap menganalisis.",
             pngBytes = null,
-            maxOutputTokens = 80
+            maxOutputTokens = 140
         )
     }
 
@@ -87,7 +87,7 @@ Aturan ketat:
             if (ocrText.isNotBlank()) appendLine("Hasil OCR lokal: $ocrText")
             appendLine("Periksa coretan pada gambar dan tunjukkan kesalahan atau ketidak-efisienan terkecil.")
         }
-        return callGemini(apiKey, system, prompt, pngBytes, maxOutputTokens = 480)
+        return callGemini(apiKey, system, prompt, pngBytes, maxOutputTokens = 640)
     }
 
     suspend fun critiqueWritingDeep(
@@ -167,7 +167,7 @@ Aturan MUTLAK:
             if (ocrText.isNotBlank()) appendLine("Coretan OCR: $ocrText")
             appendLine("Beri 1 panduan Sokratik yang tajam tanpa membocorkan hasil akhir.")
         }
-        return callGemini(apiKey, system, prompt, pngBytes = null, maxOutputTokens = 260)
+        return callGemini(apiKey, system, prompt, pngBytes = null, maxOutputTokens = 360)
     }
 
     private suspend fun callGemini(
@@ -231,6 +231,13 @@ Aturan MUTLAK:
                     buildJsonObject {
                         put("temperature", JsonPrimitive(0.25))
                         put("maxOutputTokens", JsonPrimitive(maxOutputTokens))
+                        // Disable hidden thinking tokens so maxOutputTokens goes 100% to actual Indonesian coaching text
+                        put(
+                            "thinkingConfig",
+                            buildJsonObject {
+                                put("thinkingBudget", JsonPrimitive(0))
+                            }
+                        )
                     }
                 )
             }
@@ -254,23 +261,38 @@ Aturan MUTLAK:
                     }
                     error(msg)
                 }
-                extractCandidateText(raw)
-                    ?: error("Respon Gemini kosong. Coba ulangi beberapa detik lagi.")
+                val (candidateText, finishDiagnostic) = extractCandidateWithDiagnostic(raw)
+                candidateText ?: error(finishDiagnostic ?: "Respon Gemini kosong. Coba ulangi beberapa detik lagi.")
             }
         }
     }
 
-    private fun extractCandidateText(rawJson: String): String? = runCatching {
+    private fun extractCandidateWithDiagnostic(rawJson: String): Pair<String?, String?> = runCatching {
         val root = json.parseToJsonElement(rawJson).jsonObject
-        val candidates = root["candidates"]?.jsonArray ?: return null
-        val first = candidates.firstOrNull()?.jsonObject ?: return null
-        val content = first["content"]?.jsonObject ?: return null
-        val parts = content["parts"]?.jsonArray ?: return null
-        val text = parts.mapNotNull { part ->
-            (part as? JsonObject)?.get("text")?.jsonPrimitive?.content
-        }.joinToString("\n").trim()
-        text.replace("\u2014", ",").replace("\u2013", "-").takeIf { it.isNotBlank() }
-    }.getOrNull()
+        val blockReason = root["promptFeedback"]?.jsonObject?.get("blockReason")?.jsonPrimitive?.content
+        if (!blockReason.isNullOrBlank()) {
+            return null to "Permintaan difilter oleh kebijakan Gemini ($blockReason). Coba sederhanakan teks."
+        }
+        val candidates = root["candidates"]?.jsonArray ?: return null to null
+        val first = candidates.firstOrNull()?.jsonObject ?: return null to null
+        val finishReason = first["finishReason"]?.jsonPrimitive?.content.orEmpty()
+        val content = first["content"]?.jsonObject
+        val parts = content?.get("parts")?.jsonArray
+        val text = parts?.mapNotNull { part ->
+            val obj = part as? JsonObject ?: return@mapNotNull null
+            if (obj["thought"]?.jsonPrimitive?.content == "true") return@mapNotNull null
+            obj["text"]?.jsonPrimitive?.content
+        }?.joinToString("\n")?.trim().orEmpty()
+            .replace("\u2014", ",")
+            .replace("\u2013", "-")
+        if (text.isNotBlank()) return text to null
+        val diag = when (finishReason) {
+            "MAX_TOKENS" -> "Respon Gemini terpotong batas token (MAX_TOKENS). Coba ulangi dengan draf yang lebih ringkas."
+            "SAFETY", "RECITATION" -> "Respon dibatasi filter Gemini ($finishReason). Coba ulangi beberapa detik lagi."
+            else -> null
+        }
+        null to diag
+    }.getOrDefault(null to null)
 
     private fun parseGeminiError(rawJson: String): String = runCatching {
         val root = json.parseToJsonElement(rawJson).jsonObject

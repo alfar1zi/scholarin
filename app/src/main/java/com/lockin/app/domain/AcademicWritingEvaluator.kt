@@ -137,6 +137,14 @@ object AcademicWritingEvaluator {
         "big problem" to "Ganti 'big problem' -> 'major challenge / critical limitation'"
     )
 
+    private val functionWords = setOf(
+        "the", "a", "an", "is", "are", "was", "were", "be", "been", "being", "to", "of", "in",
+        "on", "for", "with", "as", "by", "at", "from", "that", "this", "it", "they", "we", "i",
+        "and", "or", "but", "not", "can", "will", "would", "should", "may", "might", "could",
+        "have", "has", "had", "do", "does", "did", "their", "its", "these", "those", "which",
+        "who", "than", "into", "over", "under", "between", "through", "such", "more", "most"
+    )
+
     private val subordinateMarkers = setOf(
         "which", "although", "whereas", "while", "because", "since",
         "unless", "whereby", "whose", "whenever", "that", "if", "even"
@@ -440,6 +448,23 @@ object AcademicWritingEvaluator {
             usedExample.isNotEmpty()
         val hasThesisOrSummary = thesisConclusionMarkers.any { containsPhrase(lower, it) }
 
+        // Anti-cheese integrity checks: detect verbatim prompt copy-paste and keyword/connector word-salad
+        val promptTokens = Regex("[a-zA-Z0-9']+").findAll(prompt.prompt.lowercase()).map { it.value }.toList()
+        val promptTrigrams = if (promptTokens.size >= 3) {
+            (0..promptTokens.size - 3).map { "${promptTokens[it]} ${promptTokens[it + 1]} ${promptTokens[it + 2]}" }.toSet()
+        } else emptySet()
+        val userTrigrams = if (wordTokens.size >= 3) {
+            (0..wordTokens.size - 3).map { "${wordTokens[it]} ${wordTokens[it + 1]} ${wordTokens[it + 2]}" }
+        } else emptyList()
+        val promptOverlapRatio = if (userTrigrams.isEmpty() || promptTrigrams.isEmpty()) 0.0 else {
+            userTrigrams.count { it in promptTrigrams }.toDouble() / userTrigrams.size.toDouble()
+        }
+        val isPromptCopyPaste = wordCount >= 20 && promptOverlapRatio > 0.52
+
+        val functionWordCount = wordTokens.count { it in functionWords }
+        val functionWordRatio = if (wordCount == 0) 0.0 else functionWordCount.toDouble() / wordCount.toDouble()
+        val isWordSalad = wordCount >= 20 && functionWordRatio < 0.16
+
         // 4 Core IELTS Band Scores (0-100)
         val lengthRatio = (wordCount.toDouble() / effectiveTarget.coerceAtLeast(50)).coerceIn(0.0, 1.15)
         val topicHits = prompt.topicKeywords.count { kw -> Regex("\\b${Regex.escape(kw.lowercase())}\\w*\\b").containsMatchIn(lower) }
@@ -452,7 +477,9 @@ object AcademicWritingEvaluator {
             else -> 2
         }
         val paraBonus = if (paragraphCount >= minParas) 1.0 else if (paragraphCount == 1 && wordCount >= 90) 0.55 else 0.75
-        val taskScore = ((minOf(lengthRatio, 1.0) * 48.0) + (topicRatio * 30.0) + (paraBonus * 14.0) + (if (hasThesisOrSummary) 8.0 else 0.0))
+        val copyPenalty = if (isPromptCopyPaste) 35.0 else 0.0
+        val saladPenalty = if (isWordSalad) 40.0 else 0.0
+        val taskScore = ((minOf(lengthRatio, 1.0) * 48.0) + (topicRatio * 30.0) + (paraBonus * 14.0) + (if (hasThesisOrSummary) 8.0 else 0.0) - copyPenalty - saladPenalty)
             .roundToInt().coerceIn(10, 98)
 
         val paraCohesionAdj = when {
@@ -460,12 +487,12 @@ object AcademicWritingEvaluator {
             paragraphCount >= 2 -> 6.0
             else -> -8.0
         }
-        val cohesionRaw = 28.0 + (allConnectors.size.coerceAtMost(7) * 7.0) + (categoriesCovered * 8.0) + paraCohesionAdj
+        val cohesionRaw = 28.0 + (allConnectors.size.coerceAtMost(7) * 7.0) + (categoriesCovered * 8.0) + paraCohesionAdj - saladPenalty
         val cohesionScore = cohesionRaw.roundToInt().coerceIn(15, 96)
 
         val richnessScore = (((guiraud - 3.2) / 3.0).coerceIn(0.0, 1.0) * 18.0) + (((ttr - 0.35) / 0.35).coerceIn(0.0, 1.0) * 12.0)
         val awlScore = (awlHits.size.coerceAtMost(10) / 10.0) * 44.0
-        val lexPenalty = (informalHits.size * 8.0) + (repeatedWords.size * 5.0)
+        val lexPenalty = (informalHits.size * 8.0) + (repeatedWords.size * 5.0) + (if (isPromptCopyPaste) 20.0 else 0.0)
         val lexicalScore = (24.0 + richnessScore + awlScore - lexPenalty).roundToInt().coerceIn(15, 96)
 
         val lenSweetScore = when {
@@ -475,26 +502,53 @@ object AcademicWritingEvaluator {
         }
         val complexScore = (complexRatio / 0.55).coerceIn(0.0, 1.0) * 36.0
         val varietyScore = (sentStd / 6.0).coerceIn(0.0, 1.0) * 20.0
-        val mechPenalty = (runOnCount * 8.0) + (uncapitalizedStarts * 4.0) + (grammarErrors.size * 6.0)
+        val mechPenalty = (runOnCount * 8.0) + (uncapitalizedStarts * 4.0) + (grammarErrors.size * 6.0) + saladPenalty
         val grammarScore = (14.0 + lenSweetScore + complexScore + varietyScore - mechPenalty)
             .roundToInt().coerceIn(15, 96)
 
         val rawOverall = ((taskScore + cohesionScore + lexicalScore + grammarScore) / 4.0).roundToInt()
-        // Prevent 3-word fragments from receiving inflated Band 4.5 scores
+        // Prevent 3-word fragments, verbatim prompt copy-paste, or keyword word-salad from inflating Band scores
         val overall = when {
             wordCount < 15 -> minOf(rawOverall, 22)
+            isWordSalad -> minOf(rawOverall, 36)
+            isPromptCopyPaste -> minOf(rawOverall, 42)
             wordCount < 35 -> minOf(rawOverall, 42)
             else -> rawOverall
         }
         val rawBand = 3.5 + (overall / 100.0) * 4.5
         val estimatedBand = when {
             wordCount < 15 -> ((rawBand * 2.0).roundToInt() / 2.0).coerceIn(2.5, 3.5)
+            isWordSalad || isPromptCopyPaste -> ((rawBand * 2.0).roundToInt() / 2.0).coerceIn(3.5, 4.5)
             wordCount < 35 -> ((rawBand * 2.0).roundToInt() / 2.0).coerceIn(3.5, 4.5)
             else -> ((rawBand * 2.0).roundToInt() / 2.0).coerceIn(4.0, 8.0)
         }
 
         // Build 8-Factor Granular Sub-Skill Diagnostics (every gap visible + concrete Before -> After fix)
         val subSkills = buildList {
+            if (isPromptCopyPaste) {
+                add(
+                    WritingSubSkillDiagnosis(
+                        code = "WR_PROMPT_COPY",
+                        title = "Parafrasa & Orisinalitas Prompt",
+                        status = "KURANG",
+                        metricLabel = "${(promptOverlapRatio * 100).roundToInt()}% salinan soal",
+                        diagnosis = "Terlalu banyak frasa yang disalin langsung dari instruksi soal (${(promptOverlapRatio * 100).roundToInt()}%). Penguji IELTS memotong kata yang disalin dari total word count.",
+                        howToFix = "Tulis ulang topik di kalimat pembuka memakai sinonim dan struktur klausa milikmu sendiri sebelum masuk ke argumen."
+                    )
+                )
+            }
+            if (isWordSalad) {
+                add(
+                    WritingSubSkillDiagnosis(
+                        code = "WR_COHERENCE_SALAD",
+                        title = "Struktur Sintaksis Utuh",
+                        status = "KURANG",
+                        metricLabel = "Rasio kata fungsi ${(functionWordRatio * 100).roundToInt()}%",
+                        diagnosis = "Teks terbaca seperti rangkaian kata kunci atau konektor tanpa struktur kalimat Inggris yang utuh (Subjek + Verba + Objek).",
+                        howToFix = "Susun setiap kalimat lengkap dengan subjek, kata kerja aktif/pasif, dan objek yang saling terhubung secara logis."
+                    )
+                )
+            }
             // 1. Complex Sentences
             val complexPct = (complexRatio * 100).roundToInt()
             add(
@@ -700,14 +754,15 @@ object AcademicWritingEvaluator {
             listOf("Ke-8 indikator penulisan akademik sudah solid (~Band $estimatedBand). Tantang dirimu menulis tanpa membuka kerangka dalam 20 menit.")
         }
 
-        val passed = wordCount >= (effectiveTarget * 0.85).toInt() && overall >= 65
+        val passed = !isPromptCopyPaste && !isWordSalad && wordCount >= (effectiveTarget * 0.85).toInt() && overall >= 65
         val microIneffs = buildList {
             subSkills.filter { it.status == "CUKUP" }.forEach { s ->
                 add("${s.title} (${s.metricLabel}): ${s.diagnosis}")
             }
+            val longestSentText = rawSentences.maxByOrNull { s -> Regex("[a-zA-Z0-9']+").findAll(s).count() }
             val longestSent = sentLengths.maxOrNull() ?: 0
-            if (longestSent >= 32) {
-                add("Ada kalimat sangat panjang ($longestSent kata); pecah menjadi 2 kalimat agar lebih jernih dan bebas run-on.")
+            if (longestSent >= 32 && longestSentText != null) {
+                add("Kalimat terpanjang ($longestSent kata): \"${longestSentText.take(64)}...\" -> pecah menjadi 2 kalimat agar lebih jernih dan bebas run-on.")
             }
             if (complexRatio in 0.25..0.39) {
                 add("Rasio complex sentences ${(complexRatio * 100).roundToInt()}% sudah lumayan, tapi untuk Band 7.0+ dorong ke >=40%.")
@@ -762,9 +817,9 @@ object AcademicWritingEvaluator {
     }
 
     private fun splitSentencesSafely(text: String): List<String> {
-        // Protect decimal numbers (0.2m, 8.4) and common academic abbreviations (e.g., i.e., vs., et al., Fig., Dr.)
+        // Protect decimal numbers (0.2m, 8.4) and common academic abbreviations (e.g., i.e., vs., etc., et al., Fig., Dr.)
         val abbrevProtected = text
-            .replace(Regex("(?i)\\b(e\\.g|i\\.e|vs|fig|dr|prof|mr|ms|no|approx|et al)\\."), "$1<DOT>")
+            .replace(Regex("(?i)\\b(e\\.g|i\\.e|vs|etc|fig|dr|prof|mr|ms|no|approx|et al)\\."), "$1<DOT>")
             .replace(Regex("(\\d)\\.(\\d)"), "$1<DOT>$2")
         return abbrevProtected
             .split(Regex("[.!?]+(?:\\s+|$)"))
@@ -774,28 +829,35 @@ object AcademicWritingEvaluator {
 
     private fun detectGrammarIssues(sentences: List<String>, lower: String): List<String> {
         val issues = mutableListOf<String>()
-        // Article a/an mismatch (excluding common silent-h / u-sound exceptions like university, user, unit, unique, hour, honest)
+        // Article a/an mismatch (excluding silent-h / yoo-sound / STEM acronym exceptions)
+        val yooSoundWords = setOf("usb", "uart", "url", "unix", "uav")
         val badA = Regex("\\ba\\s+([aeiou][a-z]{2,})\\b").find(lower)
         if (badA != null) {
             val w = badA.groupValues[1]
-            if (!w.startsWith("uni") && !w.startsWith("use") && !w.startsWith("eu") && !w.startsWith("one")) {
+            if (!w.startsWith("uni") && !w.startsWith("use") && !w.startsWith("util") &&
+                !w.startsWith("ubiq") && !w.startsWith("eu") && !w.startsWith("one") && w !in yooSoundWords
+            ) {
                 issues.add("'a $w' -> gunakan 'an $w'")
             }
         }
         val badAn = Regex("\\ban\\s+([bcdfgjklmnpqrstvwxyz][a-z]{2,})\\b").find(lower)
         if (badAn != null) {
             val w = badAn.groupValues[1]
-            // Whitelist silent-h words AND vowel-sound STEM acronyms ("an RGB camera", "an LED", "an LLM", "an NLP", "an FPGA", "an MCU", "an SSD")
-            val vowelSoundAcronyms = setOf("rgb", "led", "llm", "nlp", "fpga", "mcu", "ssd", "slm", "snr", "sql", "rpm", "rtos", "xml", "html", "http")
+            // Whitelist silent-h words AND vowel-sound STEM acronyms ("an RGB camera", "an LQR", "an LCD", "an SVM", "an FSM", "an MCU", "an MPU")
+            val vowelSoundAcronyms = setOf(
+                "rgb", "led", "llm", "nlp", "fpga", "mcu", "mpu", "ssd", "slm", "snr", "sql",
+                "rpm", "rtos", "xml", "html", "http", "lqr", "lcd", "svm", "fsm", "fft", "fsk", "spi", "sram", "msp"
+            )
             if (!w.startsWith("hour") && !w.startsWith("honest") && !w.startsWith("honor") && w !in vowelSoundAcronyms) {
                 issues.add("'an $w' -> gunakan 'a $w'")
             }
         }
-        // Double conjunction error common for Indonesian learners ("Although..., but...", "Because..., so...")
+        // Clause-level double conjunction error common for Indonesian learners ("Although ..., but ...", "Because ..., so ...")
+        // Avoid false positives on "not only ... but" or "because it is so small"
         val doubleConj = sentences.firstOrNull { s ->
             val sl = s.lowercase()
-            (Regex("\\balthough\\b.*\\bbut\\b").containsMatchIn(sl) ||
-                Regex("\\bbecause\\b.*\\bso\\b").containsMatchIn(sl))
+            (Regex("\\balthough\\b[^.;!?]*,\\s*but\\b").containsMatchIn(sl) ||
+                Regex("\\bbecause\\b[^.;!?]*,\\s*so\\b(?!\\s+(?:small|large|high|low|fast|slow|much|many|few|far|that))").containsMatchIn(sl))
         }
         if (doubleConj != null) {
             issues.add("Konjungsi ganda pada '${doubleConj.take(48)}...' -> pakai 'Although' ATAU 'but' (jangan keduanya), 'Because' ATAU 'so'.")
@@ -808,10 +870,15 @@ object AcademicWritingEvaluator {
         if (overusedStarter != null) {
             issues.add("${overusedStarter.value} kalimat diawali kata '${overusedStarter.key}' berulang; variasikan subjek atau buka dengan klausa transisi.")
         }
-        // Basic subject-verb agreement mistakes
+        // Basic subject-verb agreement mistakes (ignore gerund/prepositional phrases like "Integrating multiple sensors is")
         val pluralIs = Regex("\\b(robots|sensors|systems|students|governments|researchers|methods|results|data points)\\s+is\\b").find(lower)
         if (pluralIs != null) {
-            issues.add("'${pluralIs.value}' -> subjek jamak memakai 'are'")
+            val prefix = lower.substring(0, pluralIs.range.first).trimEnd()
+            val precededByGerundOrPrep = Regex("\\b(?:[a-z]+ing|of|for|with|from|between|through|among)(?:\\s+(?:multiple|several|the|these|those|many|various|two|three|both|all|low-cost|autonomous|noisy|modern|different)){0,3}$")
+                .containsMatchIn(prefix)
+            if (!precededByGerundOrPrep) {
+                issues.add("'${pluralIs.value}' -> subjek jamak memakai 'are'")
+            }
         }
         val singularAre = Regex("\\b(it|this system|this method|this approach|the robot|the sensor)\\s+are\\b").find(lower)
         if (singularAre != null) {

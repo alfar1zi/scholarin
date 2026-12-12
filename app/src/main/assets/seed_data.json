@@ -102,7 +102,7 @@
         "Engineering",
         "Systems"
       ],
-      "priorityRank": 2,
+      "priorityRank": 8,
       "fitRank": 8,
       "status": "OPEN",
       "openDateEpoch": 1793491200000,
@@ -238,7 +238,7 @@
         "CS",
         "Robotics"
       ],
-      "priorityRank": 4,
+      "priorityRank": 7,
       "fitRank": 7,
       "status": "OPEN",
       "openDateEpoch": 1799539200000,
@@ -444,11 +444,71 @@
           ]
         }
       ],
-      "notes": "Bisa lanjut S1 masuk tahun ke-3 setelah lulus KOSEN.",
+      "notes": "Bisa lanjut S1 masuk tahun ke-3 setelah lulus KOSEN. Tanggal 2027 masih estimasi pola siklus sebelumnya; verifikasi pengumuman resmi Kedubes Jepang saat rilis.",
       "acceptanceRateText": "~8-12% (Kuota Kedubes Tokyo)",
       "acceptanceRatePct": 10.0,
       "targetTier": "REALISTIC",
       "interviewWindowWib": "~Jul s.d. Agu 2027 (Wawancara Kedubes Jepang, 09:00-16:00 WIB)"
+    },
+    {
+      "id": "mext_senshu",
+      "name": "MEXT 2028: Senshu (Specialized Training)",
+      "program": "Technology: Electronics, IT & Control Systems (2 Th + 1 Th Bahasa)",
+      "country": "Jepang",
+      "level": "S1",
+      "fieldTags": [
+        "Electronics",
+        "Embedded",
+        "IT",
+        "Systems"
+      ],
+      "priorityRank": 9,
+      "fitRank": 9,
+      "status": "UPCOMING",
+      "openDateEpoch": 1808179200000,
+      "deadlineEpoch": 1809968340000,
+      "deadlineApprox": "~20 Apr sampai 10 Mei 2027 (Estimasi Siklus)",
+      "portalUrl": "https://daftar.beasiswamext.com/",
+      "infoUrl": "https://www.id.emb-japan.go.jp/itpr_id/sch_senshu.html",
+      "guidelinePdfUrl": "",
+      "feeText": "Rp0 (Tuition + JPY 117.000/bln + Tiket PP + Visa)",
+      "minAvgScore": 80.0,
+      "minIelts": 0.0,
+      "minToeic": 0,
+      "requiresStandardizedTest": false,
+      "maxAge": 25,
+      "fitSummary": "Jalur vokasi terapan Jepang (bidang Teknologi/Elektronika/IT) sebagai cadangan MEXT setelah KOSEN. Ujian tulis wajib mencakup Bahasa Jepang, Inggris, dan Matematika.",
+      "stages": [
+        {
+          "order": 1,
+          "title": "Registrasi daring & kirim berkas fisik",
+          "date": "~20 Apr sampai 10 Mei 2027",
+          "steps": [
+            "Daftar di daftar.beasiswamext.com dan kirim berkas fisik ke Kedubes Jepang Jakarta"
+          ]
+        },
+        {
+          "order": 2,
+          "title": "Ujian tulis (Japanese, English, Mathematics)",
+          "date": "~Jun sampai Jul 2027",
+          "steps": [
+            "Persiapkan Matematika dasar-menengah, Bahasa Inggris, dan Bahasa Jepang wajib"
+          ]
+        },
+        {
+          "order": 3,
+          "title": "Wawancara Kedubes & Secondary Screening",
+          "date": "~Jul 2027 sampai Feb 2028",
+          "steps": [
+            "Wawancara Kedubes di Jakarta, keberangkatan April 2028"
+          ]
+        }
+      ],
+      "notes": "Cadangan jalur Jepang (prioritas #9) bila bahasa Jepang siap. Cek jadwal resmi Kedubes Jepang untuk siklus 2028.",
+      "acceptanceRateText": "~8-12% (Kuota Kedubes Tokyo)",
+      "acceptanceRatePct": 10.0,
+      "targetTier": "REALISTIC",
+      "interviewWindowWib": "~Jul s.d. Agu 2027 (Wawancara Kedubes Jepang, WIB)"
     },
     {
       "id": "gks_uic_ajou",
@@ -461,7 +521,7 @@
         "CS",
         "Computer Vision"
       ],
-      "priorityRank": 7,
+      "priorityRank": 4,
       "fitRank": 4,
       "status": "UPCOMING",
       "openDateEpoch": 1821052800000,
@@ -523,7 +583,7 @@
         "Control",
         "AI"
       ],
-      "priorityRank": 8,
+      "priorityRank": 2,
       "fitRank": 2,
       "status": "UPCOMING",
       "openDateEpoch": 1821052800000,
@@ -593,8 +653,8 @@
         "EE",
         "Autonomy"
       ],
-      "priorityRank": 9,
-      "fitRank": 1,
+      "priorityRank": 10,
+      "fitRank": 10,
       "status": "LOCKED_CONDITIONAL",
       "openDateEpoch": 1794268800000,
       "deadlineEpoch": 1799917200000,
@@ -631,9 +691,9 @@
         }
       ],
       "notes": "Otomatis berubah status menjadi ELIGIBLE jika syarat IELTS >=6.5 / TOEIC >=720 dan Standardized Test terverifikasi di Vault.",
-      "acceptanceRateText": "~15-20% International Admission",
-      "acceptanceRatePct": 17.5,
-      "targetTier": "REALISTIC",
+      "acceptanceRateText": "Selektif (rasio resmi tidak dipublikasikan)",
+      "acceptanceRatePct": 10.0,
+      "targetTier": "DREAM_REACH",
       "interviewWindowWib": "Evaluasi esai + SAT/A-Level; wawancara tentatif WIB"
     },
     {
@@ -649,8 +709,8 @@
         "Control",
         "Computer Vision"
       ],
-      "priorityRank": 10,
-      "fitRank": 2,
+      "priorityRank": 11,
+      "fitRank": 11,
       "status": "LOCKED_CONDITIONAL",
       "openDateEpoch": 1796083200000,
       "deadlineEpoch": 1805414400000,
@@ -684,9 +744,9 @@
         }
       ],
       "notes": "Akan otomatis terbuka di aplikasi begitu sertifikat IELTS >= 6.5 diunggah dan terverifikasi.",
-      "acceptanceRateText": "~5-10% (Full Bond-Free ASEAN)",
+      "acceptanceRateText": "~5-10% (Ikatan kerja 3 th Singapura)",
       "acceptanceRatePct": 7.5,
-      "targetTier": "REALISTIC",
+      "targetTier": "DREAM_REACH",
       "interviewWindowWib": "~Apr s.d. Mei 2027 (Shortlist Interview NUS/NTU/SUTD WIB)"
     },
     {
@@ -702,9 +762,9 @@
         "Autonomy",
         "Vision"
       ],
-      "priorityRank": 11,
-      "fitRank": 10,
-      "status": "OPEN",
+      "priorityRank": 12,
+      "fitRank": 12,
+      "status": "LOCKED_CONDITIONAL",
       "openDateEpoch": 1786752000000,
       "deadlineEpoch": 1799125140000,
       "deadlineApprox": "~5 Jan 2027, 23:59 EST",
@@ -765,9 +825,9 @@
         "AI",
         "Vision"
       ],
-      "priorityRank": 12,
-      "fitRank": 11,
-      "status": "OPEN",
+      "priorityRank": 13,
+      "fitRank": 13,
+      "status": "LOCKED_CONDITIONAL",
       "openDateEpoch": 1788220800000,
       "deadlineEpoch": 1799949600000,
       "deadlineApprox": "~14 Jan 2027, 18:00 GMT",
@@ -812,7 +872,7 @@
           ]
         }
       ],
-      "notes": "Ditambahkan otomatis karena kesesuaian bidang Perception & Autonomy meskipun perlu IELTS 7.0+ dan tes ESAT."
+      "notes": "Target impian (butuh penyetaraan A-Level/IB/Foundation Year + IELTS 7.0+ dan ESAT karena ijazah SMA/MA Indonesia tidak langsung setara A-Level UK)."
     },
     {
       "id": "tu_delft_cse",
@@ -827,33 +887,33 @@
         "Systems",
         "Embedded"
       ],
-      "priorityRank": 13,
-      "fitRank": 12,
-      "status": "OPEN",
+      "priorityRank": 14,
+      "fitRank": 14,
+      "status": "LOCKED_CONDITIONAL",
       "openDateEpoch": 1790812800000,
       "deadlineEpoch": 1800053940000,
       "deadlineApprox": "~15 Jan 2027, 23:59 CET",
       "portalUrl": "https://www.studielink.nl/",
       "infoUrl": "https://www.tudelft.nl/en/education/programmes/bachelors/cse/bsc-computer-science-and-engineering",
       "guidelinePdfUrl": "",
-      "feeText": "Tuition Non-EU ~EUR 16.500 (Justus & Louise van Effen / eksternal)",
+      "feeText": "Tuition Non-EU ~EUR 16.500 (Butuh beasiswa eksternal; Justus & Louise van Effen khusus S2 MSc)",
       "minAvgScore": 85.0,
       "minIelts": 6.5,
       "minToeic": 0,
-      "requiresStandardizedTest": false,
+      "requiresStandardizedTest": true,
       "maxAge": 99,
       "acceptanceRateText": "~40-45% (Numerus Fixus Ranking)",
       "acceptanceRatePct": 42.0,
       "targetTier": "DREAM_REACH",
       "interviewWindowWib": "Matching & Selection Exam ~Feb-Mar 2027 (Daring -> WIB)",
-      "fitSummary": "Pipeline langsung ke industri semikonduktor & autonomy Belanda (ASML, MAVLab Drone Autonomy). Terjangkau secara peluang tes seleksi numerus fixus.",
+      "fitSummary": "Pipeline langsung ke industri semikonduktor & autonomy Belanda (ASML, MAVLab). Untuk S1 mensyaratkan penyetaraan VWO (mis. 1 tahun kuliah S1/IB/AP); paling realistis sebagai target S2 MSc setelah lulus S1 Eropa (SH Debrecen).",
       "stages": [
         {
           "order": 1,
-          "title": "Studielink + Osiris Portal",
+          "title": "Studielink + Osiris Portal (Penyetaraan VWO)",
           "date": "~15 Jan 2027, 23:59 CET",
           "steps": [
-            "Daftar BSc CSE (English Track)",
+            "Penuhi kesetaraan ijazah VWO (IB / A-Level / 1 tahun S1 terakreditasi)",
             "Unggah transkrip, paspor, dan bukti IELTS >=6.5"
           ]
         },
@@ -866,7 +926,7 @@
           ]
         }
       ],
-      "notes": "Target lanjutan strategis Eropa selain Hungaria."
+      "notes": "Target strategis Eropa (dan rute utama S2 MSc menuju ASML setelah S1 di Hungaria)."
     },
     {
       "id": "eth_zurich_cs",
@@ -880,9 +940,9 @@
         "Vision",
         "Autonomy"
       ],
-      "priorityRank": 14,
-      "fitRank": 13,
-      "status": "OPEN",
+      "priorityRank": 15,
+      "fitRank": 15,
+      "status": "LOCKED_CONDITIONAL",
       "openDateEpoch": 1793491200000,
       "deadlineEpoch": 1809122340000,
       "deadlineApprox": "~30 Apr 2027, 23:59 CEST",

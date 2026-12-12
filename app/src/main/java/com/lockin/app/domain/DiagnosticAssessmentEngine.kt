@@ -88,7 +88,7 @@ object DiagnosticAssessmentEngine {
                 id = "diag_logic",
                 nodeId = "math_b8_logic",
                 topicLabel = "Diagnostik Logika",
-                question = "Pernyataan: 'Jika sistem stabil, maka error menuju nol' (P -> Q). Apa bentuk kontraposisinya? (boleh tulis '~Q -> ~P' atau kalimat)",
+                question = "Pernyataan: 'Jika sistem stabil, maka error menuju nol' (P -> Q). Apa bentuk kontraposisinya? (tulis dalam kalimat atau simbol logika)",
                 expectedNumericAnswer = null,
                 acceptedTextAnswers = listOf("jika error tidak menuju nol maka sistem tidak stabil", "~q -> ~p", "not q implies not p"),
                 solutionSteps = listOf("Kontraposisi P -> Q adalah ~Q -> ~P: jika error tidak menuju nol maka sistem tidak stabil."),

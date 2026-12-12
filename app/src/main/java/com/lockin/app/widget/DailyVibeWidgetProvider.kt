@@ -64,12 +64,13 @@ class DailyVibeWidgetProvider : AppWidgetProvider() {
 
                 val openToday = ScholarinWidgetUpdater.buildDeepLinkPendingIntent(
                     context = context,
-                    requestCode = 7400 + id,
+                    requestCode = 74000 + id,
                     tab = 0
                 )
                 rv.setOnClickPendingIntent(R.id.widget_vibe_root, openToday)
                 appWidgetManager.updateAppWidget(id, rv)
             }
+            runCatching { cardBmp.recycle() }
         }
     }
 }

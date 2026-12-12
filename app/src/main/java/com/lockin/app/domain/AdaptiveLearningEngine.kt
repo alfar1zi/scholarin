@@ -72,6 +72,20 @@ data class AdaptiveLearningPlan(
     val headlineGuidance: String
 )
 
+private data class PracticeTraceResult(
+    val pL: Double,
+    val retrievability: Double,
+    val due: Boolean,
+    val bktAfterRealAttempt: List<Int>
+)
+
+private data class OralTraceResult(
+    val pL: Double,
+    val retrievability: Double,
+    val due: Boolean,
+    val bktAfterRealRec: List<Int>
+)
+
 private data class LevelTraceSummary(
     val unlockedLevel: Int,
     val recommendedLevel: Int,
@@ -162,42 +176,62 @@ object AdaptiveLearningEngine {
         for (node in examNodes) {
             when (node.id) {
                 "eng_oral_math" -> {
-                    val (pL, ret, due) = traceOralNode(nowEpoch, oralMathRecs)
-                    rawBktMap[node.id] = pL
-                    rawRetMap[node.id] = ret
+                    val tr = traceOralNodeDetailed(nowEpoch, oralMathRecs)
+                    rawBktMap[node.id] = tr.pL
+                    rawRetMap[node.id] = tr.retrievability
                     rawCountMap[node.id] = oralMathRecs.size
                     realCountMap[node.id] = oralMathRecs.count { it.filePath.isNotBlank() || !it.id.startsWith("diag_") }
-                    reviewDueMap[node.id] = due
-                    levelSummaryMap[node.id] = traceOralLevelProgress(oralMathRecs, (pL * 100.0).roundToInt(), node.stage == "PROVEN")
+                    reviewDueMap[node.id] = tr.due
+                    levelSummaryMap[node.id] = traceOralLevelProgress(
+                        recsOldestFirst = oralMathRecs,
+                        bktPct = (tr.pL * 100.0).roundToInt(),
+                        isStageProven = node.stage == "PROVEN",
+                        bktTimeline = tr.bktAfterRealRec
+                    )
                 }
                 "eng_interview_academic" -> {
-                    val (pL, ret, due) = traceOralNode(nowEpoch, interviewAndIeltsRecs)
-                    rawBktMap[node.id] = pL
-                    rawRetMap[node.id] = ret
+                    val tr = traceOralNodeDetailed(nowEpoch, interviewAndIeltsRecs)
+                    rawBktMap[node.id] = tr.pL
+                    rawRetMap[node.id] = tr.retrievability
                     rawCountMap[node.id] = interviewAndIeltsRecs.size
                     realCountMap[node.id] = interviewAndIeltsRecs.count { it.filePath.isNotBlank() || !it.id.startsWith("diag_") }
-                    reviewDueMap[node.id] = due
-                    levelSummaryMap[node.id] = traceOralLevelProgress(interviewAndIeltsRecs, (pL * 100.0).roundToInt(), node.stage == "PROVEN")
+                    reviewDueMap[node.id] = tr.due
+                    levelSummaryMap[node.id] = traceOralLevelProgress(
+                        recsOldestFirst = interviewAndIeltsRecs,
+                        bktPct = (tr.pL * 100.0).roundToInt(),
+                        isStageProven = node.stage == "PROVEN",
+                        bktTimeline = tr.bktAfterRealRec
+                    )
                 }
                 "eng_academic_writing" -> {
                     val atts = attemptsByNode[node.id].orEmpty().sortedBy { it.createdAtEpoch }
-                    val (pL, ret, due) = tracePracticeNode(nowEpoch, node, atts)
-                    rawBktMap[node.id] = pL
-                    rawRetMap[node.id] = ret
+                    val tr = tracePracticeNodeDetailed(nowEpoch, node, atts)
+                    rawBktMap[node.id] = tr.pL
+                    rawRetMap[node.id] = tr.retrievability
                     rawCountMap[node.id] = atts.size
                     realCountMap[node.id] = atts.count { it.difficulty != "DIAGNOSTIC" }
-                    reviewDueMap[node.id] = due
-                    levelSummaryMap[node.id] = traceWritingLevelProgress(atts, (pL * 100.0).roundToInt(), node.stage == "PROVEN")
+                    reviewDueMap[node.id] = tr.due
+                    levelSummaryMap[node.id] = traceWritingLevelProgress(
+                        attemptsOldestFirst = atts,
+                        bktPct = (tr.pL * 100.0).roundToInt(),
+                        isStageProven = node.stage == "PROVEN",
+                        bktTimeline = tr.bktAfterRealAttempt
+                    )
                 }
                 else -> {
                     val atts = attemptsByNode[node.id].orEmpty().sortedBy { it.createdAtEpoch }
-                    val (pL, ret, due) = tracePracticeNode(nowEpoch, node, atts)
-                    rawBktMap[node.id] = pL
-                    rawRetMap[node.id] = ret
+                    val tr = tracePracticeNodeDetailed(nowEpoch, node, atts)
+                    rawBktMap[node.id] = tr.pL
+                    rawRetMap[node.id] = tr.retrievability
                     rawCountMap[node.id] = atts.size
                     realCountMap[node.id] = atts.count { it.difficulty != "DIAGNOSTIC" }
-                    reviewDueMap[node.id] = due
-                    levelSummaryMap[node.id] = traceStemLevelProgress(atts, (pL * 100.0).roundToInt(), node.stage == "PROVEN")
+                    reviewDueMap[node.id] = tr.due
+                    levelSummaryMap[node.id] = traceStemLevelProgress(
+                        attemptsOldestFirst = atts,
+                        bktPct = (tr.pL * 100.0).roundToInt(),
+                        isStageProven = node.stage == "PROVEN",
+                        bktTimeline = tr.bktAfterRealAttempt
+                    )
                 }
             }
         }
@@ -229,11 +263,16 @@ object AdaptiveLearningEngine {
             val missingPrereqTitle = blockingPrereqId?.let { titleById[it] ?: it }
 
             // Never display misleading non-zero mastery percentages on a locked block with zero real practice
-            // (e.g., Blok 4 Calculus right after Diagnostic Placement).
-            val hideLockedDiagPct = !prereqsMet && realCount == 0
-            val bktPct = if (hideLockedDiagPct) 0 else (pL * 100.0).roundToInt().coerceIn(5, 99)
+            // OR on a node where the learner only answered "No Clue / Belum Pernah" during diagnostic placement.
+            val nodeAtts = attemptsByNode[node.id].orEmpty().sortedBy { it.createdAtEpoch }
+            val onlySkippedDiag = realCount == 0 && nodeAtts.isNotEmpty() && nodeAtts.all {
+                it.difficulty == "DIAGNOSTIC" && !it.isCorrect &&
+                    it.errorTag in setOf("BELUM_PERNAH", "BELUM_TAHU", "KOSONG")
+            }
+            val hideZeroPct = (!prereqsMet && realCount == 0) || onlySkippedDiag
+            val bktPct = if (hideZeroPct) 0 else (pL * 100.0).roundToInt().coerceIn(5, 99)
             val retPct = (ret * 100.0).roundToInt().coerceIn(25, 100)
-            val effPct = if (hideLockedDiagPct) 0 else (effective * 100.0).roundToInt().coerceIn(5, 99)
+            val effPct = if (hideZeroPct) 0 else (effective * 100.0).roundToInt().coerceIn(5, 99)
 
             val status = when {
                 due -> "PERLU REVIEW"
@@ -245,7 +284,6 @@ object AdaptiveLearningEngine {
                 else -> "SIAP PUSH"
             }
 
-            val nodeAtts = attemptsByNode[node.id].orEmpty().sortedBy { it.createdAtEpoch }
             val latestNonDiag = nodeAtts.filter { it.difficulty != "DIAGNOSTIC" }
             val needsConceptIntro = nodeAtts.any { it.errorTag == "BELUM_PERNAH" } &&
                 latestNonDiag.count { it.isCorrect } < 2
@@ -384,12 +422,14 @@ object AdaptiveLearningEngine {
     /**
      * Deterministic sequential 4-level ladder for Math & Physics nodes.
      * Enforces strict earned progression: Lv 1 -> Lv 2 -> Lv 3 (Tricky) -> Lv 4 (Master).
-     * Never jumps levels from a single diagnostic probe.
+     * Earned unlocks are MONOTONIC (anti-relock): struggling on harder Lv 3/Lv 4 problems activates
+     * auto-remedial scaffolding without erasing previously earned level or block unlocks.
      */
     private fun traceStemLevelProgress(
         attemptsOldestFirst: List<PracticeAttemptEntity>,
         bktPct: Int,
-        isStageProven: Boolean
+        isStageProven: Boolean,
+        bktTimeline: List<Int> = emptyList()
     ): LevelTraceSummary {
         val realAttempts = attemptsOldestFirst.filter { it.difficulty != "DIAGNOSTIC" }
         if (isStageProven && realAttempts.isEmpty()) {
@@ -404,37 +444,50 @@ object AdaptiveLearningEngine {
             )
         }
 
-        // Count attempts & recent accuracy per difficulty level sequentially
-        val byLevel = mutableMapOf<Int, MutableList<PracticeAttemptEntity>>()
-        for (att in realAttempts) {
-            val lvl = MasteryLevel.fromDifficultyCode(att.difficulty).level
-            byLevel.getOrPut(lvl) { mutableListOf() }.add(att)
-        }
-
-        fun levelPassed(lvl: Int, minCorrect: Int, minAcc: Double, minBkt: Int, maxAvgSec: Double = 999.0): Boolean {
-            // Credit attempts done at level >= lvl so practicing a higher unlocked level still counts cleanly
-            val pool = realAttempts.filter { MasteryLevel.fromDifficultyCode(it.difficulty).level >= lvl }
-            val atThisLevel = byLevel[lvl].orEmpty()
-            val targetPool = if (atThisLevel.isNotEmpty()) atThisLevel else pool
+        fun checkPoolPass(
+            prefix: List<PracticeAttemptEntity>,
+            lvl: Int,
+            minCorrect: Int,
+            minAcc: Double,
+            minBkt: Int,
+            runningBkt: Int,
+            maxAvgSec: Double = 999.0
+        ): Boolean {
+            if (runningBkt < minBkt) return false
+            val atThisLevel = prefix.filter { MasteryLevel.fromDifficultyCode(it.difficulty).level == lvl }
+            val higherOrEqual = prefix.filter { MasteryLevel.fromDifficultyCode(it.difficulty).level >= lvl }
+            val targetPool = if (atThisLevel.isNotEmpty()) atThisLevel else higherOrEqual
             val correctCount = targetPool.count { it.isCorrect }
             if (correctCount < minCorrect) return false
-            val recent = targetPool.takeLast(5)
-            val recentAcc = recent.count { it.isCorrect }.toDouble() / recent.size.coerceAtLeast(1)
-            val avgSec = recent.map { it.durationSeconds }.average()
-            return recentAcc >= minAcc && bktPct >= minBkt && avgSec <= maxAvgSec
+            val recent5 = targetPool.takeLast(5)
+            val recentAcc = recent5.count { it.isCorrect }.toDouble() / recent5.size.coerceAtLeast(1)
+            val last3 = targetPool.takeLast(minCorrect)
+            val cleanStreakPass = last3.size >= minCorrect && last3.all { it.isCorrect }
+            val avgSec = recent5.map { it.durationSeconds }.average()
+            return (recentAcc >= minAcc || cleanStreakPass) && avgSec <= maxAvgSec
         }
 
+        // Chronological high-water mark so earned unlocks & block clears NEVER regress when trying harder problems
         var unlocked = 1
-        val lv1Passed = levelPassed(1, minCorrect = 3, minAcc = 0.68, minBkt = 50)
-        if (lv1Passed) unlocked = 2
-
-        val lv2Passed = unlocked >= 2 && levelPassed(2, minCorrect = 3, minAcc = 0.72, minBkt = 65)
-        if (lv2Passed) unlocked = 3
-
-        val lv3Passed = unlocked >= 3 && levelPassed(3, minCorrect = 3, minAcc = 0.75, minBkt = 80, maxAvgSec = 85.0)
-        if (lv3Passed) unlocked = 4
-
-        val blockCleared = isStageProven || (unlocked >= 3 && bktPct >= 65)
+        var everClearedBlock = isStageProven
+        val prefix = mutableListOf<PracticeAttemptEntity>()
+        for (idx in realAttempts.indices) {
+            prefix.add(realAttempts[idx])
+            val runningBkt = bktTimeline.getOrElse(idx) { bktPct }
+            if (unlocked < 2 && checkPoolPass(prefix, 1, minCorrect = 3, minAcc = 0.68, minBkt = 50, runningBkt = runningBkt)) {
+                unlocked = 2
+            }
+            if (unlocked >= 2 && unlocked < 3 && checkPoolPass(prefix, 2, minCorrect = 3, minAcc = 0.72, minBkt = 65, runningBkt = runningBkt)) {
+                unlocked = 3
+                everClearedBlock = true
+            }
+            if (unlocked >= 3 && unlocked < 4 && checkPoolPass(prefix, 3, minCorrect = 3, minAcc = 0.75, minBkt = 80, runningBkt = runningBkt, maxAvgSec = 85.0)) {
+                unlocked = 4
+            }
+            if (unlocked >= 3 && runningBkt >= 65) {
+                everClearedBlock = true
+            }
+        }
 
         // Adaptive auto-remedial detection: last 2 attempts failed OR >=2 wrong in last 3 with latest wrong
         val last3 = realAttempts.takeLast(3)
@@ -443,8 +496,8 @@ object AdaptiveLearningEngine {
             (last3.size == 3 && last3.count { !it.isCorrect } >= 2 && !last3.last().isCorrect)
 
         val recommended = if (remedialActive) (unlocked - 1).coerceAtLeast(1) else unlocked
-        val currentPool = byLevel[unlocked].orEmpty()
-        val progressCurrent = currentPool.count { it.isCorrect }.coerceAtMost(3)
+        val currentPool = realAttempts.filter { MasteryLevel.fromDifficultyCode(it.difficulty).level == unlocked }
+        val progressCurrent = currentPool.takeLast(5).count { it.isCorrect }.coerceAtMost(3)
 
         val reqText = when (unlocked) {
             1 -> "$progressCurrent/3 benar di Lv 1 (Fondasi) + BKT >=50% untuk buka Lv 2"
@@ -459,7 +512,7 @@ object AdaptiveLearningEngine {
             progressAtCurrent = if (unlocked == 4) 3 else progressCurrent,
             targetForNext = 3,
             remedialActive = remedialActive,
-            blockCleared = blockCleared,
+            blockCleared = everClearedBlock,
             requirementText = reqText
         )
     }
@@ -467,7 +520,8 @@ object AdaptiveLearningEngine {
     private fun traceOralLevelProgress(
         recsOldestFirst: List<OralDrillRecordingEntity>,
         bktPct: Int,
-        isStageProven: Boolean
+        isStageProven: Boolean,
+        bktTimeline: List<Int> = emptyList()
     ): LevelTraceSummary {
         val realRecs = recsOldestFirst.filter { it.filePath.isNotBlank() || !it.id.startsWith("diag_") }
         fun scoreOf(r: OralDrillRecordingEntity): Int = when {
@@ -476,14 +530,27 @@ object AdaptiveLearningEngine {
             r.selfRating == "SMOOTH" -> 74
             else -> 48
         }
-        val passLv1 = realRecs.count { scoreOf(it) >= 52 && it.pausesOver5Sec <= 1 }
-        val passLv2 = realRecs.count { scoreOf(it) >= 65 && it.pausesOver5Sec == 0 }
-        val passLv3 = realRecs.count { scoreOf(it) >= 76 && it.pausesOver5Sec == 0 && it.fillerStretchCount <= 1 }
+        // Require minimum substantive duration (>=10s) so 1-2 second clips can NEVER farm level unlocks
+        fun isSubstantive(r: OralDrillRecordingEntity): Boolean =
+            r.durationSeconds >= 10 && r.selfRating != "TOO_SHORT"
 
         var unlocked = 1
-        if (passLv1 >= 2 && bktPct >= 48) unlocked = 2
-        if (unlocked >= 2 && passLv2 >= 2 && bktPct >= 65) unlocked = 3
-        if (unlocked >= 3 && passLv3 >= 2 && bktPct >= 78) unlocked = 4
+        var passLv1 = 0
+        var passLv2 = 0
+        var passLv3 = 0
+        for (idx in realRecs.indices) {
+            val r = realRecs[idx]
+            val runningBkt = bktTimeline.getOrElse(idx) { bktPct }
+            if (isSubstantive(r)) {
+                val sc = scoreOf(r)
+                if (sc >= 52 && r.pausesOver5Sec <= 1) passLv1++
+                if (sc >= 65 && r.pausesOver5Sec == 0) passLv2++
+                if (sc >= 76 && r.pausesOver5Sec == 0 && r.fillerStretchCount <= 1) passLv3++
+            }
+            if (passLv1 >= 2 && runningBkt >= 48) unlocked = maxOf(unlocked, 2)
+            if (unlocked >= 2 && passLv2 >= 2 && runningBkt >= 65) unlocked = maxOf(unlocked, 3)
+            if (unlocked >= 3 && passLv3 >= 2 && runningBkt >= 78) unlocked = maxOf(unlocked, 4)
+        }
 
         val last2 = realRecs.takeLast(2)
         val remedial = last2.size == 2 && last2.all { scoreOf(it) < 55 || it.pausesOver5Sec >= 2 }
@@ -495,9 +562,9 @@ object AdaptiveLearningEngine {
             else -> 2
         }
         val reqText = when (unlocked) {
-            1 -> "$progressCurrent/2 rekaman >=52 tanpa macet >5d untuk buka Lv 2"
-            2 -> "$progressCurrent/2 rekaman terstruktur >=65 (0 jeda >5d) untuk buka Lv 3"
-            3 -> "$progressCurrent/2 rekaman lancar >=76 (minim filler) untuk buka Lv 4"
+            1 -> "$progressCurrent/2 rekaman (>=10d, skor >=52) untuk buka Lv 2"
+            2 -> "$progressCurrent/2 rekaman terstruktur (>=10d, skor >=65, 0 jeda >5d) untuk buka Lv 3"
+            3 -> "$progressCurrent/2 rekaman lancar (>=10d, skor >=76, minim filler) untuk buka Lv 4"
             else -> "Lv 4 Speaking Master tercapai (BKT $bktPct%)."
         }
         return LevelTraceSummary(
@@ -514,17 +581,24 @@ object AdaptiveLearningEngine {
     private fun traceWritingLevelProgress(
         attemptsOldestFirst: List<PracticeAttemptEntity>,
         bktPct: Int,
-        isStageProven: Boolean
+        isStageProven: Boolean,
+        bktTimeline: List<Int> = emptyList()
     ): LevelTraceSummary {
         val realEssays = attemptsOldestFirst.filter { it.difficulty != "DIAGNOSTIC" }
-        val passLv1 = realEssays.count { it.scratchpadStrokes >= 55 }
-        val passLv2 = realEssays.count { it.scratchpadStrokes >= 66 }
-        val passLv3 = realEssays.count { it.scratchpadStrokes >= 76 && it.scratchpadErases == 0 }
-
         var unlocked = 1
-        if (passLv1 >= 2 && bktPct >= 48) unlocked = 2
-        if (unlocked >= 2 && passLv2 >= 2 && bktPct >= 65) unlocked = 3
-        if (unlocked >= 3 && passLv3 >= 2 && bktPct >= 78) unlocked = 4
+        var passLv1 = 0
+        var passLv2 = 0
+        var passLv3 = 0
+        for (idx in realEssays.indices) {
+            val e = realEssays[idx]
+            val runningBkt = bktTimeline.getOrElse(idx) { bktPct }
+            if (e.scratchpadStrokes >= 55) passLv1++
+            if (e.scratchpadStrokes >= 66) passLv2++
+            if (e.scratchpadStrokes >= 76 && e.scratchpadErases == 0) passLv3++
+            if (passLv1 >= 2 && runningBkt >= 48) unlocked = maxOf(unlocked, 2)
+            if (unlocked >= 2 && passLv2 >= 2 && runningBkt >= 65) unlocked = maxOf(unlocked, 3)
+            if (unlocked >= 3 && passLv3 >= 2 && runningBkt >= 78) unlocked = maxOf(unlocked, 4)
+        }
 
         val last2 = realEssays.takeLast(2)
         val remedial = last2.size == 2 && last2.all { it.scratchpadStrokes < 52 }
@@ -561,17 +635,27 @@ object AdaptiveLearningEngine {
         node: MasteryNodeEntity,
         attemptsOldestFirst: List<PracticeAttemptEntity>
     ): Triple<Double, Double, Boolean> {
+        val tr = tracePracticeNodeDetailed(nowEpoch, node, attemptsOldestFirst)
+        return Triple(tr.pL, tr.retrievability, tr.due)
+    }
+
+    private fun tracePracticeNodeDetailed(
+        nowEpoch: Long,
+        node: MasteryNodeEntity,
+        attemptsOldestFirst: List<PracticeAttemptEntity>
+    ): PracticeTraceResult {
         if (attemptsOldestFirst.isEmpty()) {
             val basePrior = if (node.targetProblems > 0 && node.completedProblems > 0) {
                 (0.22 + (node.completedProblems.toDouble() / node.targetProblems) * 0.35).coerceIn(0.20, 0.55)
             } else 0.20
-            return Triple(basePrior, 1.0, false)
+            return PracticeTraceResult(basePrior, 1.0, false, emptyList())
         }
 
         var pL = 0.22
         var spacedStreak = 0
         var prevEpoch = 0L
         var hasNonDiagnosticAttempt = false
+        val bktAfterReal = mutableListOf<Int>()
         for (att in attemptsOldestFirst) {
             val isDiagnostic = att.difficulty == "DIAGNOSTIC"
             val isZeroExposure = att.errorTag == "BELUM_PERNAH"
@@ -583,6 +667,7 @@ object AdaptiveLearningEngine {
             if (isZeroExposure && !hasNonDiagnosticAttempt) {
                 pL = minOf(pL, 0.12)
                 prevEpoch = att.createdAtEpoch
+                if (!isDiagnostic) bktAfterReal.add((pL * 100.0).roundToInt())
                 continue
             }
             if (isDiagnostic && isSkipped) {
@@ -599,11 +684,11 @@ object AdaptiveLearningEngine {
                 else -> 0.08
             }
             val pSlip = when {
-                isHiddenMiscon -> 0.05 // Confident-yet-wrong is a true misconception, not a careless slip
+                isHiddenMiscon -> 0.10 // Stricter than careless slip without collapsing earned mastery from 98% to 16% in 2 hard misses
                 isDiagnostic -> 0.12
                 att.errorTag == "SALAH_TANDA" || att.errorTag == "TERBURU_BURU" -> 0.18
                 att.errorTag == "SELISIH_HITUNG" -> 0.15
-                else -> 0.10
+                else -> 0.11
             }
             val pLearn = when {
                 isDiagnostic -> 0.0
@@ -633,6 +718,7 @@ object AdaptiveLearningEngine {
                     updated.coerceIn(0.10, 0.56)
                 else -> updated.coerceIn(0.05, 0.98)
             }
+            if (!isDiagnostic) bktAfterReal.add((pL * 100.0).roundToInt())
 
             if (att.isCorrect) {
                 val dtDays = if (prevEpoch > 0L) (att.createdAtEpoch - prevEpoch) / 86_400_000.0 else 1.0
@@ -650,22 +736,24 @@ object AdaptiveLearningEngine {
         val stabilityDays = (2.2 * 1.85.pow(spacedStreak.coerceAtMost(6))).coerceIn(1.8, 45.0)
         val retrievability = exp(-daysSince / stabilityDays).coerceIn(0.25, 1.0)
         val due = daysSince >= stabilityDays * 0.29 && pL >= 0.45 && hasNonDiagnosticAttempt
-        return Triple(pL, retrievability, due)
+        return PracticeTraceResult(pL, retrievability, due, bktAfterReal)
     }
 
-    private fun traceOralNode(
+    private fun traceOralNodeDetailed(
         nowEpoch: Long,
         recsOldestFirst: List<OralDrillRecordingEntity>
-    ): Triple<Double, Double, Boolean> {
-        if (recsOldestFirst.isEmpty()) return Triple(0.20, 1.0, false)
+    ): OralTraceResult {
+        if (recsOldestFirst.isEmpty()) return OralTraceResult(0.20, 1.0, false, emptyList())
         var pL = 0.24
         var spacedStreak = 0
         var prevEpoch = 0L
         var hasRealRecording = false
+        val bktAfterReal = mutableListOf<Int>()
         for (rec in recsOldestFirst) {
             val isDiagSeed = rec.filePath.isBlank() && rec.id.startsWith("diag_")
             if (!isDiagSeed) hasRealRecording = true
-            val goodSession = if (rec.overallScore > 0) {
+            val isTooShort = !isDiagSeed && (rec.durationSeconds < 8 || rec.selfRating == "TOO_SHORT")
+            val goodSession = !isTooShort && if (rec.overallScore > 0) {
                 rec.overallScore >= 65 && rec.pausesOver5Sec == 0
             } else {
                 rec.selfRating == "SMOOTH" || (rec.pausesOver5Sec == 0 && rec.structureScore >= 65)
@@ -679,13 +767,14 @@ object AdaptiveLearningEngine {
                 val num = pL * pSlip
                 num / (num + (1.0 - pL) * (1.0 - pGuess))
             }
-            val pLearn = if (isDiagSeed) 0.0 else if (goodSession) 0.18 else 0.04
+            val pLearn = if (isDiagSeed || isTooShort) 0.0 else if (goodSession) 0.18 else 0.04
             val updated = pPosterior + (1.0 - pPosterior) * pLearn
             pL = if (isDiagSeed && !hasRealRecording) {
                 updated.coerceIn(0.14, 0.56)
             } else {
                 updated.coerceIn(0.08, 0.96)
             }
+            if (!isDiagSeed) bktAfterReal.add((pL * 100.0).roundToInt())
             if (goodSession) {
                 val dtDays = if (prevEpoch > 0L) (rec.createdAtEpoch - prevEpoch) / 86_400_000.0 else 1.0
                 if (dtDays >= 0.5 || spacedStreak == 0) spacedStreak = (spacedStreak + 1).coerceAtMost(6)
@@ -699,6 +788,6 @@ object AdaptiveLearningEngine {
         val stabilityDays = (2.0 * 1.75.pow(spacedStreak.coerceAtMost(6))).coerceIn(1.6, 35.0)
         val retrievability = exp(-daysSince / stabilityDays).coerceIn(0.25, 1.0)
         val due = daysSince >= stabilityDays * 0.29 && pL >= 0.45 && hasRealRecording
-        return Triple(pL, retrievability, due)
+        return OralTraceResult(pL, retrievability, due, bktAfterReal)
     }
 }

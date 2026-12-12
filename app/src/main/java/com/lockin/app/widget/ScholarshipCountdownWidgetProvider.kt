@@ -105,12 +105,13 @@ class ScholarshipCountdownWidgetProvider : AppWidgetProvider() {
 
                 val openSch = ScholarinWidgetUpdater.buildDeepLinkPendingIntent(
                     context = context,
-                    requestCode = 7300 + id,
+                    requestCode = 73000 + id,
                     tab = 3
                 )
                 rv.setOnClickPendingIntent(R.id.widget_sch_root, openSch)
                 appWidgetManager.updateAppWidget(id, rv)
             }
+            runCatching { gaugeBmp.recycle() }
         }
     }
 }

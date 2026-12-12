@@ -127,12 +127,35 @@ object ScheduleAlarmScheduler {
         return candidate.toInstant().toEpochMilli()
     }
 
+    private fun computeInitialDelayMinutesWib(targetHour: Int, targetMinute: Int, targetDow: DayOfWeek? = null): Long {
+        val nowWib = ZonedDateTime.now(WibTimeConverter.WIB_ZONE)
+        var target = nowWib
+            .withHour(targetHour.coerceIn(0, 23))
+            .withMinute(targetMinute.coerceIn(0, 59))
+            .withSecond(0)
+            .withNano(0)
+        if (targetDow != null) {
+            val deltaDays = (targetDow.value - target.dayOfWeek.value + 7) % 7
+            target = target.plusDays(deltaDays.toLong())
+            if (!target.isAfter(nowWib)) target = target.plusWeeks(1)
+        } else if (!target.isAfter(nowWib)) {
+            target = target.plusDays(1)
+        }
+        return java.time.Duration.between(nowWib, target).toMinutes().coerceAtLeast(1L)
+    }
+
     fun registerPeriodicWorkers(context: Context) {
         val wm = WorkManager.getInstance(context)
-        val daily = PeriodicWorkRequestBuilder<DailyBriefingWorker>(24, TimeUnit.HOURS).build()
+        val dailyDelayMin = computeInitialDelayMinutesWib(targetHour = 6, targetMinute = 30)
+        val daily = PeriodicWorkRequestBuilder<DailyBriefingWorker>(24, TimeUnit.HOURS)
+            .setInitialDelay(dailyDelayMin, TimeUnit.MINUTES)
+            .build()
         wm.enqueueUniquePeriodicWork("daily_lockin_briefing", ExistingPeriodicWorkPolicy.KEEP, daily)
 
-        val weekly = PeriodicWorkRequestBuilder<WeeklyRecapWorker>(7, TimeUnit.DAYS).build()
+        val weeklyDelayMin = computeInitialDelayMinutesWib(targetHour = 20, targetMinute = 0, targetDow = DayOfWeek.SUNDAY)
+        val weekly = PeriodicWorkRequestBuilder<WeeklyRecapWorker>(7, TimeUnit.DAYS)
+            .setInitialDelay(weeklyDelayMin, TimeUnit.MINUTES)
+            .build()
         wm.enqueueUniquePeriodicWork("weekly_lockin_recap", ExistingPeriodicWorkPolicy.KEEP, weekly)
 
         val connectedConstraints = Constraints.Builder()
@@ -168,6 +191,7 @@ class ScholarshipAutoDiscoveryWorker(
         val (res, upserts) = feedUpdater.syncFeedAndPortals(current, savedFeedUrl)
         if (upserts.isNotEmpty()) {
             db.scholarshipDao().upsertAll(upserts)
+            com.lockin.app.widget.ScholarinWidgetUpdater.refreshAll(applicationContext)
         }
         val upcoming = current.filter {
             it.status == "OPEN" && it.deadlineEpoch > System.currentTimeMillis() &&
@@ -259,20 +283,27 @@ class BootRescheduleReceiver : BroadcastReceiver(), KoinComponent {
             Intent.ACTION_BOOT_COMPLETED,
             Intent.ACTION_LOCKED_BOOT_COMPLETED,
             Intent.ACTION_MY_PACKAGE_REPLACED,
+            Intent.ACTION_DATE_CHANGED,
+            Intent.ACTION_TIMEZONE_CHANGED,
             "android.intent.action.QUICKBOOT_POWERON"
         )
         if (action !in supported) return
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
+                if (action == Intent.ACTION_DATE_CHANGED || action == Intent.ACTION_TIMEZONE_CHANGED) {
+                    com.lockin.app.widget.ScholarinWidgetUpdater.refreshAll(context)
+                    return@launch
+                }
                 // Reconcile orphaned focusTimerRunning after reboot or in-place APK auto-update
                 val settings = runCatching { prefs.getCurrentSettings() }.getOrNull()
                 if (settings?.focusTimerRunning == true && !FocusTimerStateHolder.state.value.isRunning) {
-                    prefs.setActiveTimerState(running = false)
+                    prefs.setActiveTimerState(running = false, blockApps = false)
                 }
                 val blocks = db.scheduleDao().getAllOnce()
                 ScheduleAlarmScheduler.scheduleAll(context, blocks)
                 ScheduleAlarmScheduler.registerPeriodicWorkers(context)
+                com.lockin.app.widget.ScholarinWidgetUpdater.refreshAll(context)
             } finally {
                 pending.finish()
             }

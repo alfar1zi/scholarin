@@ -300,10 +300,10 @@ fun RecapScreen(
                     )
                     IosGroupDivider(startIndent = 62.dp)
                     IosDisclosureRow(
-                        title = "Akun & Cadangan Drive",
-                        subtitle = if (isSignedIn) state.settings.googleEmail else "Cadangan lokal & ekspor JSON",
-                        value = if (isSignedIn) "Aktif" else "Lokal",
-                        valueColor = if (isSignedIn) LockInColors.Good else LockInColors.Muted,
+                        title = "Cadangan & Ekspor JSON",
+                        subtitle = if (isSignedIn) "Profil lokal: ${state.settings.googleEmail}" else "Ekspor & pulihkan file JSON portabel",
+                        value = if (state.settings.lastBackupEpoch > 0L) "Tersimpan" else "Lokal",
+                        valueColor = if (state.settings.lastBackupEpoch > 0L) LockInColors.Good else LockInColors.Muted,
                         leadingIconRes = R.drawable.ic_upload,
                         onClick = { showBackupSheet = true }
                     )
@@ -362,7 +362,6 @@ fun RecapScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -373,7 +372,7 @@ fun RecapScreen(
                 }
                 Text(plan.headlineGuidance, style = MaterialTheme.typography.bodyMedium, color = LockInColors.Muted)
 
-                plan.skillStates.take(8).forEach { sk ->
+                plan.skillStates.forEach { sk ->
                     val isLocked = !sk.prerequisitesMet
                     val isUnmeasured = !sk.hasRealPractice && sk.attemptsCount == 0
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -483,7 +482,7 @@ fun RecapScreen(
         }
     }
 
-    // SHEET 2: Google Account & Portable Drive Backup
+    // SHEET 2: Local Profile Metadata & Portable JSON Backup
     if (showBackupSheet) {
         CalmBottomSheet(
             onDismissRequest = { showBackupSheet = false }
@@ -491,22 +490,22 @@ fun RecapScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Akun & Cadangan", style = MaterialTheme.typography.titleLarge, color = LockInColors.Ink)
-                    StatusPill(if (isSignedIn) "Terhubung" else "Lokal")
+                    Text("Cadangan & Ekspor JSON", style = MaterialTheme.typography.titleLarge, color = LockInColors.Ink)
+                    StatusPill(if (state.settings.lastBackupEpoch > 0L) "Siap" else "Lokal")
                 }
                 Text(
-                    text = if (isSignedIn) state.settings.googleEmail else "Belum terhubung akun Google",
+                    text = if (isSignedIn) "Label akun lokal: ${state.settings.googleEmail}" else "Simpan file JSON ke Drive/penyimpanan perangkat untuk pindah HP tanpa kehilangan BKT, jadwal, dan riwayat latihan.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = LockInColors.Ink
                 )
                 Text(
                     text = buildString {
-                        append("Auto Backup Android aktif")
+                        append("API Key AI tidak pernah ikut diekspor demi keamanan")
                         if (state.settings.lastBackupNote.isNotBlank()) append(" · ${state.settings.lastBackupNote}")
                         if (state.settings.lastBackupEpoch > 0L) append(" (${WibTimeConverter.formatEpochWib(state.settings.lastBackupEpoch)})")
                     },
@@ -516,29 +515,12 @@ fun RecapScreen(
 
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     LiquidGlassPrimaryButton(
-                        onClick = {
-                            val intent = AccountManager.newChooseAccountIntent(null, null, arrayOf("com.google"), null, null, null, null)
-                            runCatching { accountPickerLauncher.launch(intent) }.onFailure { showEmailLinkDialog = true }
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(if (isSignedIn) "Ganti Akun" else "Masuk Google", color = LockInColors.OnAccent, fontWeight = FontWeight.SemiBold)
-                    }
-                    if (isSignedIn) {
-                        LiquidGlassButton(onClick = { vm.signOutGoogleAccount() }, modifier = Modifier.weight(0.5f)) {
-                            Text("Keluar", color = LockInColors.Muted, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    LiquidGlassButton(
                         onClick = { exportBackupLauncher.launch("scholarin-backup.json") },
                         modifier = Modifier.weight(1f)
                     ) {
-                        PhosphorIcon(R.drawable.ic_download, tint = LockInColors.AccentHi, size = 14.dp)
+                        PhosphorIcon(R.drawable.ic_download, tint = LockInColors.OnAccent, size = 14.dp)
                         Spacer(Modifier.width(6.dp))
-                        Text("Simpan Drive", color = LockInColors.Ink, fontWeight = FontWeight.SemiBold)
+                        Text("Ekspor JSON", color = LockInColors.OnAccent, fontWeight = FontWeight.SemiBold)
                     }
                     LiquidGlassButton(
                         onClick = { restoreBackupLauncher.launch(arrayOf("application/json", "*/*")) },
@@ -549,7 +531,24 @@ fun RecapScreen(
                         Text("Pulihkan", color = LockInColors.Ink, fontWeight = FontWeight.SemiBold)
                     }
                 }
-                Spacer(Modifier.height(24.dp))
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    LiquidGlassButton(
+                        onClick = {
+                            val intent = AccountManager.newChooseAccountIntent(null, null, arrayOf("com.google"), null, null, null, null)
+                            runCatching { accountPickerLauncher.launch(intent) }.onFailure { showEmailLinkDialog = true }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (isSignedIn) "Ganti Label Email" else "Tautkan Label Email", color = LockInColors.Ink, fontWeight = FontWeight.SemiBold)
+                    }
+                    if (isSignedIn) {
+                        LiquidGlassButton(onClick = { vm.signOutGoogleAccount() }, modifier = Modifier.weight(0.45f)) {
+                            Text("Lepas", color = LockInColors.Muted, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
             }
         }
     }
@@ -563,7 +562,7 @@ fun RecapScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {

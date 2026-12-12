@@ -3,6 +3,7 @@ package com.lockin.app.ui.mastery
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -43,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import com.lockin.app.R
 import com.lockin.app.data.local.MasteryNodeEntity
 import com.lockin.app.data.local.PortfolioProjectEntity
+import com.lockin.app.data.local.StudyScheduleBlockEntity
 import com.lockin.app.data.model.LearningResource
 import com.lockin.app.data.model.ProjectMilestone
 import com.lockin.app.domain.MasteryLevel
@@ -82,6 +84,7 @@ fun MasteryScreen(
     var showGitHubSheet by remember { mutableStateOf(false) }
     var showAddProjectDialog by remember { mutableStateOf(false) }
     var showAddScheduleDialog by remember { mutableStateOf(false) }
+    var pendingDeleteSchedule by remember { mutableStateOf<StudyScheduleBlockEntity?>(null) }
     var selectedScheduleDay by rememberSaveable { mutableIntStateOf(1) }
     var ghUserInput by remember(state.settings.githubUsername) { mutableStateOf(state.settings.githubUsername) }
     var ghTokenInput by remember(state.settings.githubToken) { mutableStateOf(state.settings.githubToken) }
@@ -266,14 +269,30 @@ fun MasteryScreen(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(block.title, style = MaterialTheme.typography.titleMedium, color = LockInColors.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text("${formatMinuteOfDay(block.startMinuteOfDay)} · ${block.durationMinutes} mnt", style = MaterialTheme.typography.labelMedium, color = LockInColors.Muted)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Text("${formatMinuteOfDay(block.startMinuteOfDay)} · ${block.durationMinutes} mnt", style = MaterialTheme.typography.labelMedium, color = LockInColors.Muted)
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(50))
+                                                    .background(if (block.autoBlockApps && block.isEnabled) LockInColors.AccentBg else LockInColors.SurfaceAlt)
+                                                    .clickable { vm.toggleScheduleAutoBlock(block) }
+                                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                                            ) {
+                                                Text(
+                                                    text = if (block.autoBlockApps) "Blokir ON" else "Blokir OFF",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (block.autoBlockApps && block.isEnabled) LockInColors.AccentHi else LockInColors.Subtle,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+                                        }
                                     }
                                     Switch(
                                         checked = block.isEnabled,
                                         onCheckedChange = { vm.toggleScheduleBlock(block) },
                                         colors = warmSageSwitchColors()
                                     )
-                                    IconButton(onClick = { vm.deleteScheduleBlock(block.id) }) {
+                                    IconButton(onClick = { pendingDeleteSchedule = block }) {
                                         PhosphorIcon(R.drawable.ic_trash, contentDescription = "Hapus", tint = LockInColors.Subtle, size = 16.dp)
                                     }
                                 }
@@ -298,7 +317,6 @@ fun MasteryScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -438,6 +456,7 @@ fun MasteryScreen(
                         LiquidGlassPrimaryButton(
                             onClick = {
                                 val reqTab = when {
+                                    node.trackType == "EVERGREEN_MASTERY" || node.pillar == "JAPANESE" -> 0
                                     node.id == "eng_academic_writing" -> 3
                                     node.pillar == "ENGLISH" -> 1
                                     else -> 2
@@ -455,7 +474,13 @@ fun MasteryScreen(
                                 onNavigateToFocus()
                             },
                             modifier = Modifier.weight(1f)
-                        ) { Text("Latihan", color = LockInColors.OnAccent, fontWeight = FontWeight.SemiBold) }
+                        ) {
+                            Text(
+                                text = if (node.trackType == "EVERGREEN_MASTERY" || node.pillar == "JAPANESE") "Mulai Sesi" else "Latihan",
+                                color = LockInColors.OnAccent,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.height(20.dp))
@@ -585,6 +610,23 @@ fun MasteryScreen(
                 }) { Text("Simpan") }
             },
             dismissButton = { TextButton(onClick = { showAddProjectDialog = false }) { Text("Batal") } }
+        )
+    }
+
+    pendingDeleteSchedule?.let { block ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteSchedule = null },
+            title = { Text("Hapus Slot Jadwal?") },
+            text = { Text("Hapus '${block.title}' (${formatMinuteOfDay(block.startMinuteOfDay)} WIB)? Alarm pengingatnya juga akan dibatalkan.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        vm.deleteScheduleBlock(block.id)
+                        pendingDeleteSchedule = null
+                    }
+                ) { Text("Hapus", color = LockInColors.Urgent, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = { TextButton(onClick = { pendingDeleteSchedule = null }) { Text("Batal") } }
         )
     }
 

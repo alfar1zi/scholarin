@@ -228,6 +228,8 @@ class AppUpdateManager(
                 partFile.copyTo(finalFile, overwrite = true)
                 partFile.delete()
             }
+            // Persist verified SHA-256 sidecar so resuming install after Settings permission re-verifies file integrity
+            runCatching { File(updatesDir, "$safeName.sha256").writeText(computedSha, Charsets.UTF_8) }
 
             // 3. Flush Room SQLite WAL cleanly into main .db file before upgrade
             runCatching {
@@ -277,7 +279,24 @@ class AppUpdateManager(
         if (!persistedTag.equals(info.tagName, ignoreCase = true) || persistedPath.isBlank()) return null
         val file = File(persistedPath)
         val safeName = info.apkName.replace(Regex("[^A-Za-z0-9._-]"), "_")
-        return if (file.exists() && file.name == safeName && file.length() >= 1_000_000L) file else null
+        if (!file.exists() || file.name != safeName || file.length() < 1_000_000L) return null
+        val shaFile = File(file.parentFile, "$safeName.sha256")
+        if (!shaFile.exists()) return null
+        val expectedSha = runCatching { shaFile.readText(Charsets.UTF_8).trim() }.getOrDefault("")
+        if (expectedSha.length != 64) return null
+        val actualSha = runCatching {
+            val md = MessageDigest.getInstance("SHA-256")
+            file.inputStream().use { inp ->
+                val buf = ByteArray(8192)
+                while (true) {
+                    val n = inp.read(buf)
+                    if (n <= 0) break
+                    md.update(buf, 0, n)
+                }
+            }
+            md.digest().joinToString("") { "%02x".format(it) }
+        }.getOrNull() ?: return null
+        return if (actualSha.equals(expectedSha, ignoreCase = true)) file else null
     }
 
     fun canRequestPackageInstalls(): Boolean = context.packageManager.canRequestPackageInstalls()

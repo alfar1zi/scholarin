@@ -150,6 +150,7 @@ object ScratchpadAnalyzer {
     fun normalizeMathOcr(lines: List<String>): List<String> {
         return lines.mapNotNull { raw ->
             var s = raw.trim()
+                .replace(Regex("(?<=\\d),(?=\\d{3}(?:\\D|$))"), "")
                 .replace("\u2212", "-")
                 .replace("\u2013", "-")
                 .replace("\u2014", "-")
@@ -210,7 +211,9 @@ object ScratchpadAnalyzer {
         var verifiedEq = 0
 
         cleaned.forEachIndexed { idx, line ->
-            if (line.contains("=")) {
+            // Skip inequalities (<=, >=, !=) so "f(x) <= 0" is never mistakenly split as an equation on '='
+            val hasStandaloneEq = line.contains("=") && !Regex("[<>!]\\s*=").containsMatchIn(line)
+            if (hasStandaloneEq) {
                 val parts = line.split("=").map { it.trim() }.filter { it.isNotBlank() }
                 for (i in 0 until parts.lastIndex) {
                     val leftRaw = parts[i]

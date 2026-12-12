@@ -30,6 +30,8 @@ class BlockingOverlayManager(private val context: Context) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private var overlayView: View? = null
     private var cooldownTimer: CountDownTimer? = null
+    var currentBlockedPackage: String? = null
+        private set
 
     fun isShowing(): Boolean = overlayView != null
 
@@ -50,6 +52,17 @@ class BlockingOverlayManager(private val context: Context) {
         val fontSemi = runCatching { ResourcesCompat.getFont(context, R.font.inter_semibold) }.getOrNull() ?: Typeface.DEFAULT_BOLD
         val fontRegular = runCatching { ResourcesCompat.getFont(context, R.font.inter_regular) }.getOrNull() ?: Typeface.DEFAULT
 
+        val handleBackToScholarin = View.OnKeyListener { _, keyCode, event ->
+            if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
+                dismiss()
+                val homeIntent = Intent(context, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                }
+                context.startActivity(homeIntent)
+                true
+            } else false
+        }
+
         val root = ScrollView(context).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
@@ -57,16 +70,7 @@ class BlockingOverlayManager(private val context: Context) {
             )
             isFillViewport = true
             isFocusableInTouchMode = true
-            setOnKeyListener { _, keyCode, event ->
-                if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
-                    dismiss()
-                    val homeIntent = Intent(context, MainActivity::class.java).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                    }
-                    context.startActivity(homeIntent)
-                    true
-                } else false
-            }
+            setOnKeyListener(handleBackToScholarin)
         }
 
         val outer = LinearLayout(context).apply {
@@ -211,6 +215,7 @@ class BlockingOverlayManager(private val context: Context) {
                         cornerRadius = dp(12).toFloat()
                     }
                     setPadding(dp(12), dp(10), dp(12), dp(10))
+                    setOnKeyListener(handleBackToScholarin)
                 }
                 inputs.add(et)
                 challengeContainer.addView(qLabel)
@@ -293,6 +298,7 @@ class BlockingOverlayManager(private val context: Context) {
         runCatching {
             windowManager.addView(root, params)
             overlayView = root
+            currentBlockedPackage = blockedPackage
         }
     }
 
@@ -303,5 +309,6 @@ class BlockingOverlayManager(private val context: Context) {
             runCatching { windowManager.removeView(view) }
         }
         overlayView = null
+        currentBlockedPackage = null
     }
 }

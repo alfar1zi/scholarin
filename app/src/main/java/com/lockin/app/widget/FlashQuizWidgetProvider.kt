@@ -5,6 +5,7 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.view.View
 import android.widget.RemoteViews
 import com.lockin.app.R
@@ -107,24 +108,27 @@ class FlashQuizWidgetProvider : AppWidgetProvider() {
                 rv.setTextViewText(R.id.txt_quiz_question, data.problem.question)
 
                 if (showHint) {
+                    rv.setViewVisibility(R.id.txt_quiz_question, View.GONE)
                     rv.setViewVisibility(R.id.txt_quiz_hint_box, View.VISIBLE)
-                    rv.setTextViewText(R.id.txt_quiz_hint_box, data.hint1)
-                    rv.setTextViewText(R.id.btn_quiz_hint, "Tutup Hint")
+                    rv.setTextViewText(R.id.txt_quiz_hint_box, "Hint 1: ${data.hint1}")
+                    rv.setTextViewText(R.id.btn_quiz_hint, "Soal")
                 } else {
+                    rv.setViewVisibility(R.id.txt_quiz_question, View.VISIBLE)
                     rv.setViewVisibility(R.id.txt_quiz_hint_box, View.GONE)
                     rv.setTextViewText(R.id.btn_quiz_hint, "Hint")
                 }
 
-                // Interactive buttons
+                // Interactive buttons (unique data URI prevents PendingIntent collisions across widget instances)
                 val hintIntent = Intent(context, FlashQuizWidgetProvider::class.java).apply {
                     action = ACTION_TOGGLE_HINT
+                    setData(Uri.parse("scholarin://quiz-hint/$id"))
                     putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
                 }
                 rv.setOnClickPendingIntent(
                     R.id.btn_quiz_hint,
                     PendingIntent.getBroadcast(
                         context,
-                        7200 + id * 3,
+                        72000 + id * 4,
                         hintIntent,
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                     )
@@ -132,13 +136,14 @@ class FlashQuizWidgetProvider : AppWidgetProvider() {
 
                 val nextIntent = Intent(context, FlashQuizWidgetProvider::class.java).apply {
                     action = ACTION_NEXT_QUESTION
+                    setData(Uri.parse("scholarin://quiz-next/$id"))
                     putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
                 }
                 rv.setOnClickPendingIntent(
                     R.id.btn_quiz_next,
                     PendingIntent.getBroadcast(
                         context,
-                        7201 + id * 3,
+                        72001 + id * 4,
                         nextIntent,
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                     )
@@ -146,15 +151,29 @@ class FlashQuizWidgetProvider : AppWidgetProvider() {
 
                 val solvePending = ScholarinWidgetUpdater.buildDeepLinkPendingIntent(
                     context = context,
-                    requestCode = 7202 + id * 3,
+                    requestCode = 72002 + id * 4,
                     tab = 1,
                     focusSubTab = 2,
-                    nodeId = data.problem.nodeId
+                    nodeId = data.problem.nodeId,
+                    problemSeed = data.problemSeed,
+                    problemLevel = data.problem.level,
+                    openCanvas = true
+                )
+                val questionPending = ScholarinWidgetUpdater.buildDeepLinkPendingIntent(
+                    context = context,
+                    requestCode = 72003 + id * 4,
+                    tab = 1,
+                    focusSubTab = 2,
+                    nodeId = data.problem.nodeId,
+                    problemSeed = data.problemSeed,
+                    problemLevel = data.problem.level,
+                    openCanvas = false
                 )
                 rv.setOnClickPendingIntent(R.id.btn_quiz_solve, solvePending)
-                rv.setOnClickPendingIntent(R.id.txt_quiz_question, solvePending)
+                rv.setOnClickPendingIntent(R.id.txt_quiz_question, questionPending)
 
                 appWidgetManager.updateAppWidget(id, rv)
+                runCatching { mascotBmp.recycle() }
             }
         }
     }

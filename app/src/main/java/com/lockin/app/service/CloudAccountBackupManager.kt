@@ -108,8 +108,14 @@ class CloudAccountBackupManager(
             if (bundle.portfolioProjects.isNotEmpty()) db.portfolioDao().upsertAll(bundle.portfolioProjects)
             if (bundle.schedules.isNotEmpty()) db.scheduleDao().upsertAll(bundle.schedules)
             if (bundle.focusSessions.isNotEmpty()) db.focusSessionDao().upsertAll(bundle.focusSessions)
-            if (bundle.oralRecordings.isNotEmpty()) db.oralRecordingDao().upsertAll(bundle.oralRecordings)
-            if (bundle.practiceAttempts.isNotEmpty()) db.practiceAttemptDao().upsertAll(bundle.practiceAttempts)
+            if (bundle.oralRecordings.isNotEmpty()) {
+                db.oralRecordingDao().deleteDiagnosticSeeds()
+                db.oralRecordingDao().upsertAll(bundle.oralRecordings)
+            }
+            if (bundle.practiceAttempts.isNotEmpty()) {
+                db.practiceAttemptDao().deleteDiagnosticSeeds()
+                db.practiceAttemptDao().upsertAll(bundle.practiceAttempts)
+            }
             if (bundle.blockerRules.isNotEmpty()) db.blockerDao().upsertAllRules(bundle.blockerRules)
         }
 
@@ -124,6 +130,7 @@ class CloudAccountBackupManager(
                 lastBackupNote = note
             )
         )
+        com.lockin.app.widget.ScholarinWidgetUpdater.refreshAll(context)
         BackupOperationResult(
             recordCount = totalRecords,
             accountEmail = bundle.accountEmail.ifBlank { bundle.settings.googleEmail },

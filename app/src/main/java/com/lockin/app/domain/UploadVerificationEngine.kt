@@ -223,11 +223,14 @@ object UploadVerificationEngine {
         }
 
         if (isIelts || cat == "LANGUAGE_IELTS") {
-            // Strict priority tiers: Overall Band/Score -> Band Score (ignoring "9-band scale") -> IELTS X.0/X.5 -> last X.0/X.5
+            // Strict priority tiers: Overall Band/Score -> Band Score (ignoring "9-band scale" / "4.0 to 9.0") -> IELTS X.0/X.5 -> last decimal
+            val sanitizedForFallback = raw
+                .replace(Regex("(?i)\\b[0-9](?:\\.0)?\\s*(?:to|-)\\s*9(?:\\.0)?\\b"), " ")
+                .replace(Regex("(?i)scale[^.\\n]{0,24}9(?:\\.0)?"), " ")
             val overallMatch = Regex("(?i)overall\\s*(?:band\\s*score|band|score|result)[^0-9]{0,16}([3-9](?:\\.[05])?)(?![0-9])").find(raw)
             val bandScoreMatch = Regex("(?i)(?<!9[-\\s])band\\s*score[^0-9]{0,18}([3-9](?:\\.[05])?)(?![0-9])").find(raw)
-            val ieltsDecimalMatch = Regex("(?i)ielts(?!\\s*9\\s*-?\\s*band)[^0-9]{0,20}([3-9]\\.[05])(?![0-9])").find(raw)
-            val fallbackLastDecimal = Regex("\\b([4-8]\\.[05]|9\\.0)\\b").findAll(raw).lastOrNull()
+            val ieltsDecimalMatch = Regex("(?i)ielts(?!\\s*9\\s*-?\\s*band)[^0-9]{0,20}([3-9]\\.[05])(?![0-9])").find(sanitizedForFallback)
+            val fallbackLastDecimal = Regex("\\b([4-8]\\.[05]|9\\.0)\\b").findAll(sanitizedForFallback).lastOrNull()
             val match = overallMatch ?: bandScoreMatch ?: ieltsDecimalMatch ?: fallbackLastDecimal
             val score = match?.groupValues?.get(1)?.toDoubleOrNull()
             if (score == null || score < 3.0 || score > 9.0) {
@@ -256,8 +259,11 @@ object UploadVerificationEngine {
         }
 
         if (isTopik || cat == "LANGUAGE_TOPIK") {
-            val match = Regex("(?i)(?:level|grade|topik)[^1-6]{0,12}([1-6])").find(raw)
-            val lvl = match?.groupValues?.get(1)?.toDoubleOrNull() ?: 1.0
+            // Exclude 4-digit years like "TOPIK 2026" so '2' is never parsed as TOPIK Level 2
+            val withoutYears = raw.replace(Regex("\\b20[1-3]\\d\\b"), " ")
+            val match = Regex("(?i)(?:level|grade|급|topik\\s*(?:i|ii)?\\s*(?:level|grade)?)\\s*[:\\-]?\\s*([1-6])(?!\\d)").find(withoutYears)
+            val lvl = match?.groupValues?.get(1)?.toDoubleOrNull()
+                ?: return VerificationResult(false, "Sertifikat TOPIK terdeteksi, namun angka Level (1-6) tidak terbaca jelas.", wordCount = wordCount)
             val pts = (lvl * 4).toInt()
             return VerificationResult(true, "TOPIK Level ${lvl.toInt()} terverifikasi.", extractedScore = lvl, verifiedPoints = pts, detectedKeywords = listOf("TOPIK"), wordCount = wordCount)
         }
@@ -298,8 +304,11 @@ object UploadVerificationEngine {
             return VerificationResult(false, "Tidak terdeteksi skor Standardized Test resmi (SAT/ACT/UTBK/IB/A-Level).", wordCount = wordCount)
         }
         val labeledScore = Regex("(?i)(?:total|composite|overall|skor|score|sat|utbk)[^0-9]{0,18}(1[0-6][0-9]{2}|[4-9][0-9]{2})(?![0-9])").find(raw)
-        val score = labeledScore?.groupValues?.get(1)?.toDoubleOrNull() ?: 1.0
-        return VerificationResult(true, "Standardized Test terverifikasi (${hits.first()}).", extractedScore = score, verifiedPoints = 20, detectedKeywords = hits, wordCount = wordCount)
+        val score = labeledScore?.groupValues?.get(1)?.toDoubleOrNull()
+        if (score == null && wordCount < 10) {
+            return VerificationResult(false, "Dokumen Standardized Test (${hits.first()}) terlalu singkat ($wordCount kata) dan skor angka belum terbaca.", wordCount = wordCount)
+        }
+        return VerificationResult(true, "Standardized Test terverifikasi (${hits.first()}).", extractedScore = score ?: 1.0, verifiedPoints = 20, detectedKeywords = hits, wordCount = wordCount)
     }
 
     suspend fun verifyFileOnDevice(

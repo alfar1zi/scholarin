@@ -37,8 +37,9 @@ object RecommendationEngine {
             )
         }
 
+        // Only count actionable open target scholarships (never let ineligible DREAM_REACH like MIT hijack urgent doc alerts)
         val nearestOpen = scholarships
-            .filter { it.status == "OPEN" && it.deadlineEpoch > nowEpoch }
+            .filter { it.status == "OPEN" && it.targetTier != "DREAM_REACH" && it.deadlineEpoch > nowEpoch }
             .minByOrNull { it.deadlineEpoch }
 
         val daysToNearest = nearestOpen?.let { ((it.deadlineEpoch - nowEpoch) / 86_400_000L) } ?: 999L

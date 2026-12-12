@@ -263,11 +263,11 @@ fun ScholarshipsScreen(state: MainUiState, vm: MainViewModel) {
                                 }
                                 Spacer(Modifier.width(10.dp))
                                 CircularMetricRing(
-                                    progress = ev.readinessPercent / 100f,
+                                    progress = ev.completionPercent / 100f,
                                     color = ringColor,
                                     size = 40.dp,
                                     strokeWidth = 3.5.dp,
-                                    centerText = "${ev.readinessPercent}%"
+                                    centerText = "${ev.completionPercent}%"
                                 )
                             }
                             if (idx < list.lastIndex) {
@@ -327,8 +327,9 @@ fun ScholarshipsScreen(state: MainUiState, vm: MainViewModel) {
 @Composable
 private fun ScholarshipCalendarView(state: MainUiState) {
     val zone = ZoneId.of("Asia/Jakarta")
-    var currentMonth by remember { mutableStateOf(YearMonth.of(2027, 1)) }
-    var selectedDate by remember { mutableStateOf<LocalDate?>(LocalDate.of(2027, 1, 15)) }
+    val todayWib = remember { LocalDate.now(zone) }
+    var currentMonth by remember { mutableStateOf(YearMonth.from(todayWib)) }
+    var selectedDate by remember { mutableStateOf<LocalDate?>(todayWib) }
 
     val events = remember(state.scholarships) {
         val list = mutableListOf<ScholarshipCalendarEvent>()
@@ -646,12 +647,12 @@ private fun ScholarshipDetailView(
         runCatching { vm.json.decodeFromString<List<ScholarshipStage>>(scholarship.stagesJson) }.getOrDefault(emptyList())
     }
     var activePdfToView by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var pendingDoc by remember { mutableStateOf<ScholarshipDocumentEntity?>(null) }
+    var pendingDocId by rememberSaveable { mutableStateOf<String?>(null) }
 
     val attachLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val d = pendingDoc
+        val d = docs.firstOrNull { it.id == pendingDocId }
         if (uri != null && d != null) vm.verifyAndAttachDocument(d, uri)
-        pendingDoc = null
+        pendingDocId = null
     }
 
     LazyColumn(
@@ -767,7 +768,7 @@ private fun ScholarshipDetailView(
                             }, compact = true) { Text("Buka", style = MaterialTheme.typography.labelMedium, color = LockInColors.Ink) }
                         }
                         LiquidGlassButton(onClick = {
-                            pendingDoc = doc
+                            pendingDocId = doc.id
                             attachLauncher.launch(arrayOf("application/pdf", "image/*"))
                         }, compact = true, tint = LockInColors.AccentHi) {
                             Text(if (hasFile) "Ganti" else "Unggah", style = MaterialTheme.typography.labelMedium, color = LockInColors.AccentHi)

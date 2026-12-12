@@ -54,8 +54,26 @@ fun DiagnosticPlacementDialog(
 ) {
     // Steps 0..3 = 4 STEM probes, 4 = Academic Writing, 5 = Speaking Calibration, 6 = Blueprint Summary
     var step by rememberSaveable { mutableIntStateOf(0) }
-    val stemAnswers = remember { mutableStateMapOf<String, String>() }
-    val stemConfidences = remember { mutableStateMapOf<String, LearnerConfidence>() }
+    var savedAnswersFlat by rememberSaveable { mutableStateOf("") }
+    var savedConfsFlat by rememberSaveable { mutableStateOf("") }
+    val stemAnswers = remember {
+        mutableStateMapOf<String, String>().apply {
+            savedAnswersFlat.split("\u001E").filter { it.contains("\u001F") }.forEach { entry ->
+                val idx = entry.indexOf('\u001F')
+                put(entry.substring(0, idx), entry.substring(idx + 1))
+            }
+        }
+    }
+    val stemConfidences = remember {
+        mutableStateMapOf<String, LearnerConfidence>().apply {
+            savedConfsFlat.split("\u001E").filter { it.contains("\u001F") }.forEach { entry ->
+                val idx = entry.indexOf('\u001F')
+                val key = entry.substring(0, idx)
+                val code = entry.substring(idx + 1)
+                LearnerConfidence.entries.firstOrNull { it.name == code }?.let { put(key, it) }
+            }
+        }
+    }
     val stemDurationsSec = remember { mutableStateMapOf<String, Int>() }
     var stepEnteredMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var writingDraft by rememberSaveable { mutableStateOf("") }
@@ -63,13 +81,27 @@ fun DiagnosticPlacementDialog(
     var summary by remember { mutableStateOf<DiagnosticResultSummary?>(null) }
     var showExitConfirm by remember { mutableStateOf(false) }
 
-    fun requestCloseDiagnostic() {
-        val hasProgress = step in 0..5 && (stemAnswers.isNotEmpty() || writingDraft.isNotBlank() || step > 0)
-        if (hasProgress) showExitConfirm = true else onDismiss()
+    fun syncSaveableStemMaps() {
+        savedAnswersFlat = stemAnswers.entries.joinToString("\u001E") { "${it.key}\u001F${it.value}" }
+        savedConfsFlat = stemConfidences.entries.joinToString("\u001E") { "${it.key}\u001F${it.value.name}" }
     }
 
     LaunchedEffect(step) {
         stepEnteredMs = System.currentTimeMillis()
+        if (step == 6 && summary == null) {
+            summary = DiagnosticAssessmentEngine.evaluateDiagnostic(
+                stemAnswers = stemAnswers.toMap(),
+                writingDraft = writingDraft,
+                speakingLevelIndex = speakingLevelIdx,
+                stemConfidences = stemConfidences.toMap(),
+                stemDurationsSec = stemDurationsSec.toMap()
+            )
+        }
+    }
+
+    fun requestCloseDiagnostic() {
+        val hasProgress = step in 0..5 && (stemAnswers.isNotEmpty() || writingDraft.isNotBlank() || step > 0)
+        if (hasProgress) showExitConfirm = true else onDismiss()
     }
 
     fun recordCurrentStemDuration() {
@@ -122,13 +154,13 @@ fun DiagnosticPlacementDialog(
                         }
                     }
                     StatusPill(
-                        text = if (step < 6) "${((step + 1) * 100) / 6}%" else "Selesai",
+                        text = if (step < 6) "${(step * 100) / 6}%" else "Selesai",
                         fg = LockInColors.AccentHi,
                         bg = LockInColors.AccentBg
                     )
                 }
                 CalmProgressBar(
-                    progress = ((step + 1).coerceAtMost(6)) / 6f,
+                    progress = (step.coerceIn(0, 6)) / 6f,
                     color = LockInColors.Accent,
                     trackColor = LockInColors.SurfaceAlt,
                     height = 5.dp
@@ -147,9 +179,9 @@ fun DiagnosticPlacementDialog(
                 if (step in 1..5) {
                     LiquidGlassButton(
                         onClick = { step -= 1 },
-                        modifier = Modifier.weight(0.36f)
+                        modifier = Modifier.weight(0.32f)
                     ) {
-                        Text("Kembali", color = LockInColors.Ink, fontWeight = FontWeight.SemiBold)
+                        Text("Kembali", color = LockInColors.Ink, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
                 }
 
@@ -162,15 +194,16 @@ fun DiagnosticPlacementDialog(
                                 if (pId != null) {
                                     stemAnswers.remove(pId)
                                     stemConfidences[pId] = LearnerConfidence.NO_CLUE
+                                    syncSaveableStemMaps()
                                 }
                             } else if (step == 4) {
                                 writingDraft = ""
                             }
                             step += 1
                         },
-                        modifier = Modifier.weight(0.42f)
+                        modifier = Modifier.weight(0.34f)
                     ) {
-                        Text("No Clue / Lewati", color = LockInColors.Muted, fontWeight = FontWeight.Medium)
+                        Text("No Clue", color = LockInColors.Muted, fontWeight = FontWeight.Medium, maxLines = 1)
                     }
                     LiquidGlassPrimaryButton(
                         onClick = {
@@ -179,13 +212,14 @@ fun DiagnosticPlacementDialog(
                                 val pId = DiagnosticAssessmentEngine.stemProbes.getOrNull(step)?.id
                                 if (pId != null && stemConfidences[pId] == null) {
                                     stemConfidences[pId] = if (stemAnswers[pId].isNullOrBlank()) LearnerConfidence.SKIPPED else LearnerConfidence.CONFIDENT
+                                    syncSaveableStemMaps()
                                 }
                             }
                             step += 1
                         },
-                        modifier = Modifier.weight(0.42f)
+                        modifier = Modifier.weight(0.34f)
                     ) {
-                        Text("Lanjut", color = LockInColors.OnAccent, fontWeight = FontWeight.SemiBold)
+                        Text("Lanjut", color = LockInColors.OnAccent, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
                 } else if (step == 5) {
                     LiquidGlassPrimaryButton(
@@ -245,6 +279,7 @@ fun DiagnosticPlacementDialog(
                                     if (it.isNotBlank() && stemConfidences[probe.id] == LearnerConfidence.NO_CLUE) {
                                         stemConfidences[probe.id] = LearnerConfidence.UNSURE
                                     }
+                                    syncSaveableStemMaps()
                                 },
                                 label = { Text("Jawabanmu (angka, pecahan, atau kalimat)") },
                                 modifier = Modifier.fillMaxWidth(),
@@ -276,6 +311,7 @@ fun DiagnosticPlacementDialog(
                                             .clickable {
                                                 stemConfidences[probe.id] = c
                                                 if (c == LearnerConfidence.NO_CLUE) stemAnswers.remove(probe.id)
+                                                syncSaveableStemMaps()
                                             }
                                             .padding(vertical = 8.dp, horizontal = 4.dp),
                                         contentAlignment = Alignment.Center

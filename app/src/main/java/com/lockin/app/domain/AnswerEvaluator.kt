@@ -63,7 +63,27 @@ object AnswerEvaluator {
 
         val expected = problem.expectedNumericAnswer
         if (expected != null) {
-            val parsed = parseMathNumber(raw)
+            // Check explicit physical unit mismatch before numeric acceptance (e.g. "5 km/h" on an "m/s" problem)
+            val unitConflict = detectPhysicalUnitConflict(problem.question, raw)
+            if (unitConflict != null) {
+                return AnswerEvaluation(
+                    isCorrect = false,
+                    parsedValue = parseMathNumber(raw),
+                    errorTag = "SALAH_SATUAN",
+                    diagnosticFeedback = "Satuan tidak sesuai ($unitConflict). Konversikan ke satuan yang diminta soal sebelum mengirim jawaban.",
+                    confidenceQuad = if (confidence == LearnerConfidence.UNSURE) "RAGU_DAN_SALAH" else "YAKIN_TAPI_SALAH",
+                    processInefficiencies = listOf("Konversi satuan SI terlewat ($unitConflict)."),
+                    nextTargetPrescription = "Selalu periksa satuan target di akhir kalimat soal (mis. m/s, Joule, derajat, radian)."
+                )
+            }
+
+            val parsedRaw = parseMathNumber(raw)
+            // Interpret "50%" as 0.5 when the expected answer is a probability/ratio in (0, 1]
+            val parsed = if (parsedRaw != null && raw.trim().endsWith("%") && expected in 0.0..1.0 && parsedRaw > 1.0) {
+                parsedRaw / 100.0
+            } else {
+                parsedRaw
+            }
             if (parsed == null) {
                 return AnswerEvaluation(
                     isCorrect = false,
@@ -232,17 +252,20 @@ object AnswerEvaluator {
         if (isContrapositive) {
             // Symbolic form: ~q -> ~p (already canonicalized from !Q -> !P, ¬Q → ¬P, not q implies not p)
             if (Regex("(^|\\s)~q\\s*->\\s*~p(\\s|$)").containsMatchIn(canonical)) return true
-            // Reject conjunctions ("error tidak menuju nol DAN sistem tidak stabil") which are NOT implications
-            val usesConjunctionOnly = Regex("\\b(dan|and)\\b").containsMatchIn(canonical) &&
-                !canonical.contains("->") && !canonical.contains("jika") && !canonical.contains("if")
-            if (usesConjunctionOnly) return false
-            // Prose form: "jika error tidak menuju nol maka sistem tidak stabil" or "jika error != 0 maka tidak stabil"
+            // Reject conjunctions or disjunctions ("jika error != 0 DAN sistem tidak stabil", "... atau ...")
+            val usesWrongConnective = Regex("\\b(dan|and|atau|or)\\b").containsMatchIn(canonical) && !canonical.contains("->")
+            if (usesWrongConnective) return false
+            // Prose form (Indonesian & English): "jika error tidak menuju nol maka sistem tidak stabil" / "if error does not approach zero, then the system is not stable"
             val hasNegatedError = canonical.contains("error") &&
-                (canonical.contains("tidak menuju nol") || canonical.contains("~ menuju nol") || canonical.contains("!= 0") || canonical.contains("~= 0") || canonical.contains("tidak nol"))
-            val hasNegatedStable = (canonical.contains("tidak stabil") || canonical.contains("~ stabil") || canonical.contains("tak stabil"))
+                (canonical.contains("tidak menuju nol") || canonical.contains("~ menuju nol") ||
+                    canonical.contains("does not approach zero") || canonical.contains("not approach zero") ||
+                    canonical.contains("tidak menuju 0") || canonical.contains("tidak 0") ||
+                    canonical.contains("!= 0") || canonical.contains("~= 0") || canonical.contains("tidak nol"))
+            val hasNegatedStable = (canonical.contains("tidak stabil") || canonical.contains("~ stabil") ||
+                canonical.contains("tak stabil") || canonical.contains("not stable") || canonical.contains("unstable"))
             if (hasNegatedError && hasNegatedStable) {
                 val errPos = canonical.indexOf("error")
-                val stabPos = canonical.indexOf("stabil")
+                val stabPos = maxOf(canonical.indexOf("stabil"), canonical.indexOf("stable"))
                 if (errPos in 0 until stabPos) return true
             }
             return false
@@ -250,13 +273,21 @@ object AnswerEvaluator {
 
         val isQuantifierNegation = acceptedCanonical.any { it.contains("<= 0") || it.contains("<=0") }
         if (isQuantifierNegation) {
-            val hasExistential = Regex("(^|\\s)(ada|terdapat|beberapa|untuk suatu|suatu|tidak semua|exists|exist|there exists|some|\u2203)\\b.*?\\bx\\b").containsMatchIn(canonical) ||
-                canonical.contains("exists x") || canonical.contains("ada x") || canonical.contains("terdapat x") || canonical.contains("untuk suatu x")
+            // Strictly reject universal non-existence ("tidak ada x", "no x", "tidak terdapat x")
+            val negatesExistence = Regex("\\b(tidak ada|tak ada|tidak terdapat|tak terdapat|no|none)\\s+x\\b").containsMatchIn(canonical)
+            if (negatesExistence) return false
+            val hasExistential = Regex("(^|\\s)(ada|terdapat|beberapa|untuk suatu|suatu|tidak semua|not all|exists|exist|there exists|some|\u2203)\\b.*?\\bx\\b").containsMatchIn(canonical) ||
+                canonical.contains("exists x") || canonical.contains("ada x") || canonical.contains("terdapat x") || canonical.contains("untuk suatu x") || canonical.contains("tidak semua x")
             val hasNegatedPredicate = canonical.contains("<= 0") ||
                 canonical.contains("<=0") ||
+                canonical.contains("0 >= f(x)") ||
+                canonical.contains("0>=f(x)") ||
                 canonical.contains("kurang dari atau sama dengan 0") ||
                 canonical.contains("tidak lebih besar dari 0") ||
                 canonical.contains("tidak lebih dari 0") ||
+                canonical.contains("tidak positif") ||
+                canonical.contains("non-positif") ||
+                canonical.contains("nonpositif") ||
                 canonical.contains("tidak > 0") ||
                 Regex("~\\s*\\(?f\\(x\\)\\s*>\\s*0\\)?").containsMatchIn(canonical) ||
                 canonical.contains("not f(x) > 0")
@@ -267,24 +298,31 @@ object AnswerEvaluator {
         // De Morgan's law semantic check: ~(P and Q) <=> ~P or ~Q (accepts 'v', 'atau', 'or', '||', '∨')
         val isDeMorgan = acceptedCanonical.any { it.contains("~p or ~q") || it.contains("~p atau ~q") }
         if (isDeMorgan) {
+            // Reject double-negation wrapper like ~(~p or ~q)
+            if (Regex("~\\s*\\([^)]*~p[^)]*~q[^)]*\\)").containsMatchIn(canonical)) return false
             val hasOr = Regex("\\b(atau|or|v)\\b|\\|\\||\\u2228").containsMatchIn(canonical)
             val hasAndOnly = Regex("\\b(dan|and)\\b|&&|\\u2227").containsMatchIn(canonical) && !hasOr
             if (hasAndOnly) return false
             val symbolicMatch = hasOr && canonical.contains("~p") && canonical.contains("~q")
             val proseMatch = hasOr &&
-                (canonical.contains("tidak aktif") || canonical.contains("mati") || canonical.contains("nonaktif")) &&
-                (canonical.contains("tidak penuh") || canonical.contains("kosong") || canonical.contains("belum penuh"))
+                (canonical.contains("tidak aktif") || canonical.contains("mati") || canonical.contains("nonaktif") || canonical.contains("non-aktif") || canonical.contains("non aktif") || canonical.contains("inactive")) &&
+                (canonical.contains("tidak penuh") || canonical.contains("kosong") || canonical.contains("belum penuh") || canonical.contains("not full"))
             if (symbolicMatch || proseMatch) return true
         }
 
-        // Necessary vs Sufficient condition semantic check (accepts "syarat cukup, bukan syarat perlu", rejects "tidak cukup")
+        // Necessary vs Sufficient condition semantic check
         val isSufficient = acceptedCanonical.any { it == "cukup" || it == "sufficient" }
         if (isSufficient) {
+            // Reject reversed role ("q adalah syarat cukup bagi p")
+            if (Regex("\\bq\\s+(adalah\\s+|merupakan\\s+)?(syarat\\s+)?(cukup|sufficient)\\b").containsMatchIn(canonical)) return false
             val negatesSufficient = Regex("\\b(tidak|bukan|not)\\s+(syarat\\s+)?(cukup|sufficient)\\b").containsMatchIn(canonical)
             if (negatesSufficient) return false
             val saysSufficient = Regex("\\b(cukup|sufficient)\\b").containsMatchIn(canonical)
-            val explicitlyNegatesNecessary = Regex("\\b(bukan|tidak|not)\\s+(syarat\\s+)?(perlu|necessary)\\b").containsMatchIn(canonical)
-            val saysNecessaryPositively = Regex("\\b(perlu|necessary)\\b").containsMatchIn(canonical) && !explicitlyNegatesNecessary
+            // Strip parenthetical note about Q ("(q adalah syarat perlu)") or qualified "tidak selalu perlu" before checking positive necessary claim for P
+            val cleanedForP = canonical
+                .replace(Regex("\\([^)]*\\bq\\b[^)]*\\)"), " ")
+                .replace(Regex("\\b(bukan|tidak|not)(\\s+selalu|\\s+harus)?\\s+(syarat\\s+)?(perlu|necessary)\\b"), " ")
+            val saysNecessaryPositively = Regex("\\b(perlu|necessary)\\b").containsMatchIn(cleanedForP)
             if (saysSufficient && !saysNecessaryPositively) return true
         }
 
@@ -319,11 +357,34 @@ object AnswerEvaluator {
         return s
     }
 
+    private fun detectPhysicalUnitConflict(question: String, rawAnswer: String): String? {
+        val q = question.lowercase()
+        val a = rawAnswer.lowercase().trim()
+        val userKmH = Regex("(?<=\\d|\\s)(km/h|km/jam)\\s*$").containsMatchIn(a)
+        val userMs = Regex("(?<=\\d|\\s)m/s\\s*$").containsMatchIn(a)
+        val userCm = Regex("(?<=\\d|\\s)cm\\s*$").containsMatchIn(a)
+        val userRad = Regex("(?<=\\d|\\s)rad\\s*$").containsMatchIn(a)
+        val userDeg = Regex("(?<=\\d|\\s)(deg|derajat|\u00B0)\\s*$").containsMatchIn(a)
+
+        return when {
+            userKmH && (q.contains("dalam m/s") || q.contains("(m/s)") || q.contains("ke m/s")) -> "km/h vs m/s"
+            userMs && (q.contains("dalam km/h") || q.contains("dalam km/jam")) -> "m/s vs km/jam"
+            userCm && (q.contains("dalam meter") || q.contains("(m)")) && !q.contains("cm") -> "cm vs m"
+            userRad && (q.contains("derajat") || q.contains("degree")) -> "rad vs derajat"
+            userDeg && q.contains("radian") && !q.contains("derajat") -> "derajat vs radian"
+            else -> null
+        }
+    }
+
     /**
      * Parses numeric values & full arithmetic expressions like:
      * "-3/4", "x = 7.5", "1,5", "18 J", "det(A) = -2", "1 + 2", "2^3", "sqrt(9)", "(4+6)/2", "2(3+1)".
      */
     fun parseMathNumber(input: String): Double? {
+        val rawLower = input.trim().lowercase()
+        // Reject negated prose answers like "bukan 7", "tidak 5", "not 7"
+        if (Regex("^(?:bukan|tidak|not|never)\\b").containsMatchIn(rawLower)) return null
+
         var s = input.trim()
             // Strip comma thousands separators like "1,000" or "12,500" before converting decimal commas ("1,5" -> "1.5")
             .replace(Regex("(?<=\\d),(?=\\d{3}(?:\\D|$))"), "")
@@ -346,7 +407,7 @@ object AnswerEvaluator {
         ).trim()
         if (s.isBlank()) return null
 
-        // 0. Normalize spoken English math phrases ("minus three halves", "square root of 2", "sine of 30")
+        // 0. Normalize spoken English math phrases ("minus three halves", "one hundred forty four", "square root of 2")
         val spokenNormalized = spokenMathToSymbolic(s)
 
         // 1. Try full recursive-descent math expression parser first
@@ -357,9 +418,12 @@ object AnswerEvaluator {
 
         // 2. Fallback: extract trailing math expression after prose prefix like "jawabannya adalah 3/2" or "the answer is -3/2"
         for (cand in listOf(s, spokenNormalized).distinct()) {
-            val afterProse = Regex("(?:^|\\s)([+-]?(?:(?:sqrt|sin|cos|tan|ln|log|abs)\\([^)]+\\)|\\([^)]+\\)|\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)(?:\\s*[+\\-*/^]\\s*(?:(?:sqrt|sin|cos|tan|ln|log|abs)\\([^)]+\\)|\\([^)]+\\)|[+-]?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?))*)\\s*$")
-                .find(cand)?.groupValues?.get(1)?.trim()
+            val match = Regex("(?:^|\\s)([+-]?(?:(?:sqrt|sin|cos|tan|ln|log|abs)\\([^)]+\\)|\\([^)]+\\)|\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)(?:\\s*[+\\-*/^]\\s*(?:(?:sqrt|sin|cos|tan|ln|log|abs)\\([^)]+\\)|\\([^)]+\\)|[+-]?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?))*)\\s*$")
+                .find(cand)
+            val afterProse = match?.groupValues?.get(1)?.trim()
             if (!afterProse.isNullOrBlank() && afterProse != cand) {
+                val prefixBefore = cand.substring(0, match.range.first).lowercase()
+                if (Regex("\\b(bukan|tidak|not|never)\\s*$").containsMatchIn(prefixBefore)) continue
                 evalMathExpression(afterProse)?.let { if (it.isFinite()) return it }
             }
         }
@@ -368,7 +432,7 @@ object AnswerEvaluator {
 
     /**
      * Converts spoken English math expressions from ASR into symbolic math expressions:
-     * e.g. "minus three halves" -> "-3/2", "square root of two" -> "sqrt(2)", "four squared" -> "4^2".
+     * e.g. "minus three halves" -> "-3/2", "one hundred forty four" -> "144", "square root of two" -> "sqrt(2)".
      */
     fun spokenMathToSymbolic(input: String): String {
         var s = input.lowercase().trim()
@@ -393,6 +457,25 @@ object AnswerEvaluator {
         }
         for ((oWord, oVal) in ones) {
             s = s.replace(Regex("\\b$oWord\\b"), "$oVal")
+        }
+        // Compose hundreds & thousands ("1 hundred 44" -> "144", "2 thousand 500" -> "2500")
+        s = Regex("\\b(\\d+)\\s+hundred(?:\\s+and)?\\s+(\\d{1,2})\\b").replace(s) { m ->
+            val h = m.groupValues[1].toIntOrNull() ?: 0
+            val r = m.groupValues[2].toIntOrNull() ?: 0
+            "${h * 100 + r}"
+        }
+        s = Regex("\\b(\\d+)\\s+hundred\\b").replace(s) { m ->
+            val h = m.groupValues[1].toIntOrNull() ?: 0
+            "${h * 100}"
+        }
+        s = Regex("\\b(\\d+)\\s+thousand(?:\\s+and)?\\s+(\\d{1,3})\\b").replace(s) { m ->
+            val k = m.groupValues[1].toIntOrNull() ?: 0
+            val r = m.groupValues[2].toIntOrNull() ?: 0
+            "${k * 1000 + r}"
+        }
+        s = Regex("\\b(\\d+)\\s+thousand\\b").replace(s) { m ->
+            val k = m.groupValues[1].toIntOrNull() ?: 0
+            "${k * 1000}"
         }
         s = s.replace(Regex("\\b(negative|minus)\\s+"), "-")
             .replace(Regex("\\bplus\\b"), "+")

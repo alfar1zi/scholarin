@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import com.lockin.app.MainActivity
 import com.lockin.app.data.local.AppDatabase
 import com.lockin.app.data.local.DatabaseInitializer
@@ -21,6 +22,9 @@ object WidgetIntentExtras {
     const val EXTRA_TAB = "scholarin_widget_tab"               // 0=Today, 1=Focus, 2=Mastery, 3=Beasiswa, 4=Recap
     const val EXTRA_FOCUS_SUBTAB = "scholarin_widget_subtab"   // 0=Timer, 1=Speaking, 2=Soal, 3=Writing
     const val EXTRA_NODE_ID = "scholarin_widget_node_id"
+    const val EXTRA_PROBLEM_SEED = "scholarin_widget_problem_seed"
+    const val EXTRA_PROBLEM_LEVEL = "scholarin_widget_problem_level"
+    const val EXTRA_OPEN_CANVAS = "scholarin_widget_open_canvas"
 }
 
 /**
@@ -84,13 +88,22 @@ object ScholarinWidgetUpdater {
         requestCode: Int,
         tab: Int,
         focusSubTab: Int? = null,
-        nodeId: String? = null
+        nodeId: String? = null,
+        problemSeed: Long? = null,
+        problemLevel: Int? = null,
+        openCanvas: Boolean = false
     ): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            data = Uri.parse(
+                "scholarin://widget/$requestCode/$tab/${focusSubTab ?: -1}/${nodeId.orEmpty()}/${problemSeed ?: 0L}/${if (openCanvas) 1 else 0}"
+            )
             putExtra(WidgetIntentExtras.EXTRA_TAB, tab)
             if (focusSubTab != null) putExtra(WidgetIntentExtras.EXTRA_FOCUS_SUBTAB, focusSubTab)
             if (!nodeId.isNullOrBlank()) putExtra(WidgetIntentExtras.EXTRA_NODE_ID, nodeId)
+            if (problemSeed != null) putExtra(WidgetIntentExtras.EXTRA_PROBLEM_SEED, problemSeed)
+            if (problemLevel != null) putExtra(WidgetIntentExtras.EXTRA_PROBLEM_LEVEL, problemLevel)
+            if (openCanvas) putExtra(WidgetIntentExtras.EXTRA_OPEN_CANVAS, true)
         }
         return PendingIntent.getActivity(
             context,

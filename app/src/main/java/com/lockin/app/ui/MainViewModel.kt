@@ -99,6 +99,9 @@ data class FocusNavigationRequest(
     val nodeId: String? = null,
     val targetTitle: String? = null,
     val category: String? = null,
+    val problemSeed: Long? = null,
+    val problemLevel: Int? = null,
+    val openCanvas: Boolean = false,
     val nonce: Long = System.nanoTime()
 )
 
@@ -383,6 +386,7 @@ class MainViewModel(
         solutionSteps: List<String> = emptyList(),
         onComplete: (ScratchpadAnalysisResult) -> Unit
     ) {
+        _aiCoachState.value = AiCoachUiState()
         _scratchpadRequest.value = ScratchpadRequest(
             problemKey = problemKey,
             prompt = prompt,
@@ -393,6 +397,7 @@ class MainViewModel(
     }
 
     fun closeScratchpad() {
+        _aiCoachState.value = AiCoachUiState()
         _scratchpadRequest.value = null
     }
 
@@ -1143,7 +1148,9 @@ class MainViewModel(
         rawText: String,
         durationSeconds: Int
     ): AcademicWritingEvaluation {
-        val isZeroStart = uiState.value.weaknessReport.recommendedDifficulty == "ZERO_START"
+        val isZeroStart = uiState.value.practiceAttempts.none {
+            it.nodeId in setOf("eng_academic_writing", "eng_writing_academic") && it.difficulty != "DIAGNOSTIC"
+        }
         val eval = AcademicWritingEvaluator.evaluate(prompt, rawText, isZeroStart)
         if (eval.wordCount > 0) {
             viewModelScope.launch(Dispatchers.IO) {
@@ -1291,6 +1298,17 @@ class MainViewModel(
         }
     }
 
+    fun toggleScheduleAutoBlock(block: StudyScheduleBlockEntity) {
+        viewModelScope.launch(Dispatchers.IO) {
+            db.scheduleDao().upsert(block.copy(autoBlockApps = !block.autoBlockApps))
+            statusMsgFlow.value = if (!block.autoBlockApps) {
+                "Auto-blokir sosmed aktif untuk slot '${block.title}'."
+            } else {
+                "Auto-blokir dimatikan untuk slot '${block.title}'."
+            }
+        }
+    }
+
     fun saveScheduleTimesForDay(
         dayOfWeek: Int,
         updatedBlocks: List<StudyScheduleBlockEntity>,
@@ -1299,7 +1317,7 @@ class MainViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             val persistable = updatedBlocks
                 .filter { it.category != "DIAGNOSTIC" }
-                .map { it.copy(dayOfWeek = dayOfWeek, autoBlockApps = it.isEnabled) }
+                .map { it.copy(dayOfWeek = dayOfWeek, autoBlockApps = it.isEnabled && it.category != "ADMIN") }
             if (persistable.isNotEmpty()) {
                 db.scheduleDao().upsertAll(persistable)
             }
@@ -1542,20 +1560,21 @@ class MainViewModel(
     }
 
     fun computeStreakDays(sessions: List<FocusSessionEntity>): Int {
-        if (sessions.isEmpty()) return 0
-        val zone = ZoneId.systemDefault()
-        val activeDays = sessions
-            .map { Instant.ofEpochMilli(it.startedAtEpoch).atZone(zone).toLocalDate() }
-            .toSet()
-        var streak = 0
-        var cursor = LocalDate.now(zone)
-        if (!activeDays.contains(cursor)) {
-            cursor = cursor.minusDays(1)
+        val snap = uiState.value
+        return com.lockin.app.domain.WidgetDataAggregator.computeUnifiedStreakDays(
+            nowEpoch = System.currentTimeMillis(),
+            sessions = sessions,
+            attempts = snap.practiceAttempts,
+            oralRecordings = snap.oralRecordings
+        )
+    }
+
+    override fun onCleared() {
+        audioRecorder.stopPlayback()
+        speechTranscriber.stopListening()
+        if (audioRecorder.meter.value.isRecording) {
+            audioRecorder.discardRecording()
         }
-        while (activeDays.contains(cursor)) {
-            streak++
-            cursor = cursor.minusDays(1)
-        }
-        return streak
+        super.onCleared()
     }
 }

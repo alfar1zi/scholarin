@@ -88,27 +88,30 @@ object SpeakingEvaluationEngine {
             promptKeywords.filter { kw -> Regex("\\b${Regex.escape(kw)}\\w*\\b").containsMatchIn(lowerTx) }
         }
 
-        // Verify Oral Math final answer or key step alignment when transcript & expectedNumericAnswer are provided
-        // Require matched number to appear near a conclusion cue or in the final half of the transcript so echoing prompt numbers isn't falsely accepted
+        val isTooShort = durationSeconds < 6 || dsp.activeSpeechSeconds < 4.5 || dsp.suggestedRating == "TOO_SHORT"
+
+        // Verify Oral Math final answer strictly when transcript & expectedNumericAnswer are provided.
+        // Require the value to appear in the final half or right after a conclusion cue (never falsely credit prompt echoes or wrong numbers).
         val oralMathAnswerChecked = expectedNumericAnswer != null && txWordCount > 0
         val oralMathAnswerMatched = if (expectedNumericAnswer != null && txWordCount > 0) {
             val normalizedTx = AnswerEvaluator.spokenMathToSymbolic(cleanTx)
             val tol = maxOf(0.05, kotlin.math.abs(expectedNumericAnswer) * 0.02)
             val parsedTail = AnswerEvaluator.parseMathNumber(cleanTx)
             val tailMatches = parsedTail != null && kotlin.math.abs(parsedTail - expectedNumericAnswer) <= tol
+            val exprTokenRegex = Regex("(?:sqrt|sin|cos|tan|ln|log|abs)\\([^)]+\\)|-?\\d+(?:\\.\\d+)?(?:/\\d+)?")
             val tailHalf = normalizedTx.substring((normalizedTx.length / 2).coerceAtMost(normalizedTx.length))
-            val conclusionCue = Regex("(?i)\\b(is|equals|equal|gives|answer|result|therefore|thus|so|get|final|becomes|value)\\b").containsMatchIn(lowerTx)
-            val tailNumberMatches = Regex("-?\\d+(?:\\.\\d+)?(?:/\\d+)?").findAll(tailHalf).any { m ->
+            val tailNumberMatches = exprTokenRegex.findAll(tailHalf).any { m ->
                 val v = AnswerEvaluator.parseMathNumber(m.value)
                 v != null && kotlin.math.abs(v - expectedNumericAnswer) <= tol
             }
-            val anyCueNumberMatches = conclusionCue && Regex("-?\\d+(?:\\.\\d+)?(?:/\\d+)?").findAll(normalizedTx).any { m ->
-                val v = AnswerEvaluator.parseMathNumber(m.value)
-                v != null && kotlin.math.abs(v - expectedNumericAnswer) <= tol
+            val cueFollowedRegex = Regex("(?i)\\b(?:is|equals|equal|gives|answer|result|therefore|thus|so|get|final|becomes|value)\\b[^.\\n]{0,28}")
+            val cueNumberMatches = cueFollowedRegex.findAll(normalizedTx).any { seg ->
+                exprTokenRegex.findAll(seg.value).any { m ->
+                    val v = AnswerEvaluator.parseMathNumber(m.value)
+                    v != null && kotlin.math.abs(v - expectedNumericAnswer) <= tol
+                }
             }
-            val stepTokens = solutionSteps.flatMap { Regex("[a-zA-Z]{4,}").findAll(it.lowercase()).map { m -> m.value }.toList() }.distinct()
-            val stepHit = stepTokens.any { tok -> Regex("\\b${Regex.escape(tok)}\\w*\\b").containsMatchIn(lowerTx) }
-            tailMatches || tailNumberMatches || anyCueNumberMatches || (stepHit && matchedKeywords.isNotEmpty() && txWordCount >= 12)
+            tailMatches || tailNumberMatches || cueNumberMatches
         } else true
 
         val snrDb = (dsp.peakRmsDb - dsp.noiseFloorDb).coerceAtLeast(0.0)
@@ -234,6 +237,7 @@ object SpeakingEvaluationEngine {
 
             // 6. 3-Part Structure (Opening -> Body -> Closing)
             val structStatus = when {
+                isTooShort -> "KURANG"
                 dsp.structureScore >= 74 -> "KUAT"
                 dsp.structureScore >= 58 -> "CUKUP"
                 else -> "KURANG"
@@ -243,13 +247,13 @@ object SpeakingEvaluationEngine {
                     code = "SPK_STRUCTURE",
                     title = "Struktur 3 Bagian (Buka-Inti-Tutup)",
                     status = structStatus,
-                    metricLabel = "Skor ${dsp.structureScore}/100",
-                    diagnosis = if (structStatus == "KURANG") {
-                        "Struktur penjelasan belum seimbang (${dsp.structureScore}/100); bagian penutup melemah atau berhenti mendadak."
-                    } else {
-                        "Proporsi pembuka, langkah isi, dan penutup terjaga dengan volume konsisten."
+                    metricLabel = if (isTooShort) "Terlalu singkat (${durationSeconds}d)" else "Skor ${dsp.structureScore}/100",
+                    diagnosis = when {
+                        isTooShort -> "Rekaman terlalu singkat (${durationSeconds}d, bicara aktif ${"%.1f".format(dsp.activeSpeechSeconds)}d). Target minimal 15-45 detik agar alur Pembuka-Inti-Penutup terbaca."
+                        structStatus == "KURANG" -> "Struktur penjelasan belum seimbang (${dsp.structureScore}/100); bagian penutup melemah atau berhenti mendadak."
+                        else -> "Proporsi pembuka, langkah isi, dan penutup terjaga dengan volume konsisten."
                     },
-                    howToFix = "Wajib tutup setiap rekaman dengan 1 kalimat verifikasi tegas: 'Therefore, this confirms the final result is...'."
+                    howToFix = "Wajib tutup setiap rekaman (>=15 detik) dengan 1 kalimat verifikasi tegas: 'Therefore, this confirms the final result is...'."
                 )
             )
 
@@ -305,18 +309,25 @@ object SpeakingEvaluationEngine {
         }
 
         // Compute overall score (0-100) and realistic IELTS Speaking Band estimate (4.0..8.0)
-        // Exclude unmeasured SPK_DISCOURSE when txWordCount == 0 so enabling ASR never scores worse than skipping ASR!
+        // Exclude unmeasured SPK_DISCOURSE when txWordCount == 0 so enabling strong ASR can reach Band 8.0,
+        // while ultra-short clips (<6s or TOO_SHORT) are strictly capped at 42 / Band 4.5 (un-cheesable).
         val scoredSkills = if (txWordCount == 0) subSkills.filter { it.code != "SPK_DISCOURSE" } else subSkills
+        val strongPoints = if (txWordCount > 0) 97.0 else 92.0
         val dimPoints = scoredSkills.map {
             when (it.status) {
-                "KUAT" -> 90.0
+                "KUAT" -> strongPoints
                 "CUKUP" -> 68.0
-                else -> 38.0
+                else -> 36.0
             }
         }
-        val overall = dimPoints.average().roundToInt().coerceIn(20, 96)
+        val rawOverall = dimPoints.average().roundToInt().coerceIn(20, 98)
+        val overall = if (isTooShort) minOf(rawOverall, 42) else rawOverall
         val rawBand = 3.5 + (overall / 100.0) * 4.5
-        val band = ((rawBand * 2.0).roundToInt() / 2.0).coerceIn(4.0, 8.0)
+        val band = if (isTooShort) {
+            ((rawBand * 2.0).roundToInt() / 2.0).coerceIn(4.0, 4.5)
+        } else {
+            ((rawBand * 2.0).roundToInt() / 2.0).coerceIn(4.0, 8.0)
+        }
 
         val primaryWeak = subSkills.firstOrNull { it.status == "KURANG" }
         val microIneffs = buildList {

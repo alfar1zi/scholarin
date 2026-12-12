@@ -48,6 +48,7 @@ data class ActivityWidgetData(
 
 data class QuizWidgetData(
     val problem: PracticeProblem,
+    val problemSeed: Long = 0L,
     val badgeText: String,
     val isSpacedReview: Boolean,
     val masteryPercent: Int,
@@ -250,6 +251,7 @@ object WidgetDataAggregator {
 
         return QuizWidgetData(
             problem = problem,
+            problemSeed = seed,
             badgeText = badgeText,
             isSpacedReview = reviewDue != null,
             masteryPercent = chosenSkill?.effectiveMasteryPercent ?: 0,
@@ -288,17 +290,8 @@ object WidgetDataAggregator {
             )
             .map { ev ->
                 val sch = ev.scholarship
-                val stages = runCatching {
-                    json.decodeFromString<List<ScholarshipStage>>(sch.stagesJson)
-                }.getOrDefault(emptyList())
-                val doneStages = stages.count { it.completed }
-                val stageRatio = if (stages.isEmpty()) 0.0 else doneStages.toDouble() / stages.size.toDouble()
-                val docRatio = if (ev.docsTotalCount <= 0) 0.0 else ev.docsReadyCount.toDouble() / ev.docsTotalCount.toDouble()
-
-                // Blended honest completion percentage: 45% verified docs + 35% stages checked + 20% BKT readiness
-                val completionPct = ((docRatio * 45.0) + (stageRatio * 35.0) + ((ev.readinessPercent / 100.0) * 20.0))
-                    .roundToInt()
-                    .coerceIn(0, 100)
+                // Consume unified completionPercent & stage counts directly from DynamicProfileEvaluator (Single Source of Truth)
+                val completionPct = ev.completionPercent
 
                 val dateLabel = if (sch.deadlineEpoch > 0L) {
                     Instant.ofEpochMilli(sch.deadlineEpoch).atZone(zone).toLocalDate().format(dateFormatter)
@@ -329,7 +322,7 @@ object WidgetDataAggregator {
                     daysRemaining = ev.daysRemaining.coerceAtLeast(0L),
                     completionPercent = completionPct,
                     docsLabel = "${ev.docsReadyCount}/${ev.docsTotalCount} berkas",
-                    stagesLabel = "$doneStages/${stages.size} tahap",
+                    stagesLabel = "${ev.stagesDoneCount}/${ev.stagesTotalCount} tahap",
                     isEligible = ev.isEligibleNow
                 )
             }
@@ -425,6 +418,29 @@ object WidgetDataAggregator {
             moodLine = moodLine,
             focusHeadline = headline
         )
+    }
+
+    /**
+     * Single source of truth for study streak across Today, Recap, and all Home Screen Widgets (WIB).
+     */
+    fun computeUnifiedStreakDays(
+        nowEpoch: Long,
+        sessions: List<FocusSessionEntity>,
+        attempts: List<PracticeAttemptEntity>,
+        oralRecordings: List<OralDrillRecordingEntity>
+    ): Int {
+        val zone = WibTimeConverter.WIB_ZONE
+        val today = Instant.ofEpochMilli(nowEpoch).atZone(zone).toLocalDate()
+        val activeDates = buildSet {
+            sessions.forEach { add(Instant.ofEpochMilli(it.startedAtEpoch).atZone(zone).toLocalDate()) }
+            attempts.filter { !it.id.startsWith("diag_") && it.difficulty != "DIAGNOSTIC" }.forEach {
+                add(Instant.ofEpochMilli(it.createdAtEpoch).atZone(zone).toLocalDate())
+            }
+            oralRecordings.filter { !it.id.startsWith("diag_") && it.filePath.isNotBlank() }.forEach {
+                add(Instant.ofEpochMilli(it.createdAtEpoch).atZone(zone).toLocalDate())
+            }
+        }
+        return computeCombinedStreak(today, activeDates)
     }
 
     private fun computeCombinedStreak(today: LocalDate, activeDays: Set<LocalDate>): Int {

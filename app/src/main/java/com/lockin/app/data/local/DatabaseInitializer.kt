@@ -6,6 +6,8 @@ import com.lockin.app.data.model.SeedBundle
 import com.lockin.app.data.preferences.LockInPreferences
 import com.lockin.app.domain.WibTimeConverter
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -16,13 +18,19 @@ class DatabaseInitializer(
     private val json: Json,
     private val prefs: LockInPreferences
 ) {
-    suspend fun ensureSeeded() = withContext(Dispatchers.IO) {
-        val raw = context.assets.open("seed_data.json").bufferedReader().use { it.readText() }
-        val seed = json.decodeFromString<SeedBundle>(raw)
-        val settings = prefs.getCurrentSettings()
-        val hasExistingSchedules = db.scheduleDao().getAllOnce().isNotEmpty()
+    private val seedMutex = Mutex()
+    @Volatile private var seededInProcess = false
 
-        db.withTransaction {
+    suspend fun ensureSeeded() = withContext(Dispatchers.IO) {
+        if (seededInProcess) return@withContext
+        seedMutex.withLock {
+            if (seededInProcess) return@withLock
+            val raw = context.assets.open("seed_data.json").bufferedReader().use { it.readText() }
+            val seed = json.decodeFromString<SeedBundle>(raw)
+            val settings = prefs.getCurrentSettings()
+            val hasExistingSchedules = db.scheduleDao().getAllOnce().isNotEmpty()
+
+            db.withTransaction {
             db.scholarshipDao().insertAllIgnore(seed.scholarships.map { s ->
                 val convertedStages = s.stages.map { st ->
                     st.copy(date = WibTimeConverter.convertWindowToWib(st.date))
@@ -117,11 +125,13 @@ class DatabaseInitializer(
                 })
             }
 
-            // Non-destructive repair for existing DB installs carrying earlier schedule/epoch links
+            // Non-destructive repair for legacy schedule links (never overwrite live synced deadlines)
             db.scheduleDao().repairLinkedId("proj_kalman_imu", "proj_imu_kalman")
             db.scheduleDao().repairLinkedId("proj_embedded_pid", "proj_webots_autonomy")
-            db.scholarshipDao().updateDeadlineEpoch("icl_eee_ai", 1799949600000L)
-            db.scholarshipDao().updateDeadlineEpoch("eth_zurich_cs", 1809122340000L)
+            if (!settings.initialSeedDone) {
+                db.scholarshipDao().updateDeadlineEpoch("icl_eee_ai", 1799949600000L)
+                db.scholarshipDao().updateDeadlineEpoch("eth_zurich_cs", 1809122340000L)
+            }
 
             db.blockerDao().insertRulesIgnore(
                 listOf(
@@ -160,8 +170,10 @@ class DatabaseInitializer(
                 BlockedAppRuleEntity("com.openai.chatgpt", "ChatGPT (AI Belajar)", "OTHER", isBlocked = false, dailyLimitMinutes = 999, isWhitelistedLocked = true)
             ).forEach { db.blockerDao().upsertRule(it) }
         }
-        if (!settings.initialSeedDone) {
-            prefs.setInitialSeedDone(true)
+            if (!settings.initialSeedDone) {
+                prefs.setInitialSeedDone(true)
+            }
+            seededInProcess = true
         }
     }
 }

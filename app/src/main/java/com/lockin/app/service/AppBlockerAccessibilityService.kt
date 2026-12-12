@@ -135,13 +135,23 @@ class AppBlockerAccessibilityService : AccessibilityService(), KoinComponent {
     }
 
     private fun evaluateVisibleWindows(eventPkg: String?) {
-        // Never self-dismiss our own overlay when com.lockin.app emits TYPE_WINDOWS_CHANGED
-        if (eventPkg == packageName && overlayManager.isShowing()) return
-
-        val visiblePackages = collectVisibleAppPackages(eventPkg)
-        if (visiblePackages.isEmpty()) return
-
         val nowEpoch = System.currentTimeMillis()
+        val visiblePackages = collectVisibleAppPackages(eventPkg)
+
+        // If the user explicitly brought Scholarin to the foreground (e.g. from notification) and NO blocked app is visible alongside it,
+        // dismiss the overlay cleanly after a brief 700ms grace window so MainActivity is never trapped behind its own overlay.
+        if (eventPkg == packageName && overlayManager.isShowing()) {
+            val graceActive = (nowEpoch - lastOverlayShowEpoch) < 700L
+            if (!graceActive && visiblePackages.isEmpty()) {
+                val activeRootPkg = runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull()
+                if (activeRootPkg == packageName) {
+                    overlayManager.dismiss()
+                }
+            }
+            return
+        }
+
+        if (visiblePackages.isEmpty()) return
         if (nowEpoch - lastUsageFetchEpoch > 30_000L) {
             lastUsageFetchEpoch = nowEpoch
             serviceScope.launch(Dispatchers.IO) {
@@ -218,8 +228,12 @@ class AppBlockerAccessibilityService : AccessibilityService(), KoinComponent {
             performGlobalAction(GLOBAL_ACTION_HOME)
         }
 
-        // Layer 2: Show full-screen Warm Sage overlay if permitted; otherwise bring Lock-In OS forward
+        // Layer 2: Show full-screen Warm Sage overlay if permitted; never recreate while already showing for the same app
+        // (recreating on every TYPE_WINDOWS_CHANGED event would wipe Strict Mode's 30s countdown and EditText input).
         if (Settings.canDrawOverlays(this)) {
+            if (overlayManager.isShowing() && overlayManager.currentBlockedPackage == pkg) {
+                return
+            }
             lastOverlayShowEpoch = nowEpoch
             overlayManager.show(
                 blockedPackage = pkg,

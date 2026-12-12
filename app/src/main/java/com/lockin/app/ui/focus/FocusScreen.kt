@@ -169,6 +169,8 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
     var quizNodeId by rememberSaveable { mutableStateOf("ADAPTIVE") }
     var selectedQuizLevel by rememberSaveable { mutableIntStateOf(0) } // 0 = auto recommendedLevel
     var quizNonce by remember { mutableIntStateOf(0) }
+    var pinnedSeed by remember { mutableStateOf<Long?>(null) }
+    var pinnedLevel by remember { mutableStateOf<Int?>(null) }
     val resolvedQuizNodeId = remember(quizNodeId, state.adaptivePlan.skillStates) {
         val unlockedStem = state.adaptivePlan.skillStates.filter {
             it.prerequisitesMet && it.pillar in setOf("MATH", "PHYSICS")
@@ -184,11 +186,17 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
     }
     val activeQuizSkill = bktById[resolvedQuizNodeId]
     val maxUnlockedQuizLevel = (activeQuizSkill?.unlockedLevel ?: 1).coerceIn(1, 4)
-    val effectiveQuizLevel = remember(selectedQuizLevel, maxUnlockedQuizLevel, activeQuizSkill?.recommendedLevel) {
+    val effectiveQuizLevel = remember(selectedQuizLevel, maxUnlockedQuizLevel, activeQuizSkill?.recommendedLevel, pinnedLevel) {
+        val pinned = pinnedLevel?.takeIf { it in 1..maxUnlockedQuizLevel }
         val rec = (activeQuizSkill?.recommendedLevel ?: 1).coerceIn(1, maxUnlockedQuizLevel)
-        if (selectedQuizLevel in 1..maxUnlockedQuizLevel) selectedQuizLevel else rec
+        pinned ?: if (selectedQuizLevel in 1..maxUnlockedQuizLevel) selectedQuizLevel else rec
     }
-    var currentQuiz by remember(resolvedQuizNodeId, effectiveQuizLevel, quizNonce) {
+    var hasSubmittedCurrentQuiz by remember { mutableStateOf(false) }
+    var lastAnswerCorrect by remember { mutableStateOf<Boolean?>(null) }
+    var reviewedQuiz by remember { mutableStateOf<PracticeProblem?>(null) }
+    var reviewedEval by remember { mutableStateOf<com.lockin.app.domain.AnswerEvaluation?>(null) }
+    // Freeze active quiz once submitted so post-submit level-up/remedial NEVER swaps the question or wipes Pembahasan!
+    var activeQuiz by remember {
         mutableStateOf(
             PracticeAndPromptGenerator.generateAdaptiveProblem(
                 report = state.weaknessReport,
@@ -197,37 +205,50 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
             )
         )
     }
-    var quizStartedAtMs by remember(currentQuiz.id, quizNonce) { mutableLongStateOf(System.currentTimeMillis()) }
-    var elapsedQuizSec by remember(currentQuiz.id, quizNonce) { mutableIntStateOf(0) }
-    var quizAnswerInput by remember(currentQuiz.id, quizNonce) { mutableStateOf("") }
+    LaunchedEffect(resolvedQuizNodeId, effectiveQuizLevel, quizNonce, pinnedSeed) {
+        if (!hasSubmittedCurrentQuiz) {
+            activeQuiz = PracticeAndPromptGenerator.generateAdaptiveProblem(
+                report = state.weaknessReport,
+                preferredNodeId = resolvedQuizNodeId,
+                seed = pinnedSeed ?: System.nanoTime(),
+                forcedLevel = effectiveQuizLevel
+            )
+        }
+    }
+    val currentQuiz = activeQuiz
+    var quizStartedAtMs by remember(quizNonce) { mutableLongStateOf(System.currentTimeMillis()) }
+    var elapsedQuizSec by remember(quizNonce) { mutableIntStateOf(0) }
+    var quizAnswerInput by remember(quizNonce) { mutableStateOf("") }
     var showSolutionSheet by remember { mutableStateOf(false) }
     var showHintSheet by remember { mutableStateOf(false) }
     var showQuizTopicSheet by remember { mutableStateOf(false) }
     var showWritingResetDialog by remember { mutableStateOf(false) }
-    var reviewedQuiz by remember { mutableStateOf<PracticeProblem?>(null) }
-    var hasSubmittedCurrentQuiz by remember(currentQuiz.id, quizNonce) { mutableStateOf(false) }
-    var lastAnswerCorrect by remember(currentQuiz.id, quizNonce) { mutableStateOf<Boolean?>(null) }
-    var quizConfidence by remember(currentQuiz.id, quizNonce) { mutableStateOf(LearnerConfidence.CONFIDENT) }
+    var quizConfidence by remember(quizNonce) { mutableStateOf(LearnerConfidence.CONFIDENT) }
     // Hint counter ALWAYS starts cleanly at 0/3 for every new, reset, or changed problem!
-    var hintLevel by remember(currentQuiz.id, quizNonce) { mutableIntStateOf(0) }
-    var lastCanvasResult by remember(currentQuiz.id, quizNonce) { mutableStateOf<ScratchpadAnalysisResult?>(null) }
+    var hintLevel by remember(quizNonce) { mutableIntStateOf(0) }
+    var lastCanvasResult by remember(quizNonce) { mutableStateOf<ScratchpadAnalysisResult?>(null) }
     var lastSubmittedSpeakingTx by remember { mutableStateOf("") }
 
-    fun advanceToFreshQuiz(nextNodeId: String? = null, nextLevel: Int? = null) {
+    fun advanceToFreshQuiz(nextNodeId: String? = null, nextLevel: Int? = null, exactSeed: Long? = null) {
         if (nextNodeId != null) quizNodeId = nextNodeId
         if (nextLevel != null) selectedQuizLevel = nextLevel
-        quizNonce++
-        quizAnswerInput = ""
-        lastAnswerCorrect = null
+        pinnedSeed = exactSeed
+        pinnedLevel = if (exactSeed != null && nextLevel != null && nextLevel > 0) nextLevel else null
         hasSubmittedCurrentQuiz = false
+        lastAnswerCorrect = null
         reviewedQuiz = null
+        reviewedEval = null
+        quizAnswerInput = ""
         hintLevel = 0
         lastCanvasResult = null
+        elapsedQuizSec = 0
+        quizStartedAtMs = System.currentTimeMillis()
+        quizNonce++
         vm.clearLevelUpEvent()
         vm.clearAiCoach()
     }
 
-    // Apply incoming deep-link navigation requests from Today or Mastery
+    // Apply incoming deep-link navigation requests from Today, Mastery, or Home Screen Widgets
     LaunchedEffect(focusNavReq?.nonce) {
         val req = focusNavReq ?: return@LaunchedEffect
         selectedTab = req.subTab.coerceIn(0, 3)
@@ -237,7 +258,29 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
             if (req.subTab == 2) {
                 val targetSkill = bktById[req.nodeId]
                 if (targetSkill == null || targetSkill.prerequisitesMet) {
-                    advanceToFreshQuiz(nextNodeId = req.nodeId, nextLevel = 0)
+                    val reqLvl = req.problemLevel ?: 0
+                    advanceToFreshQuiz(
+                        nextNodeId = req.nodeId,
+                        nextLevel = reqLvl,
+                        exactSeed = req.problemSeed
+                    )
+                    if (req.problemSeed != null) {
+                        val exactProb = PracticeAndPromptGenerator.generateAdaptiveProblem(
+                            report = state.weaknessReport,
+                            preferredNodeId = req.nodeId,
+                            seed = req.problemSeed,
+                            forcedLevel = req.problemLevel ?: targetSkill?.recommendedLevel ?: 1
+                        )
+                        activeQuiz = exactProb
+                        if (req.openCanvas) {
+                            vm.openScratchpad(
+                                prompt = exactProb.question,
+                                problemKey = exactProb.id,
+                                expectedAnswer = exactProb.expectedNumericAnswer?.toString() ?: exactProb.acceptedTextAnswers.firstOrNull(),
+                                solutionSteps = exactProb.solutionSteps
+                            ) { res -> lastCanvasResult = res }
+                        }
+                    }
                 } else {
                     vm.notifyMessage("Topik masih terkunci. ${targetSkill.nextLevelRequirementText}.")
                 }
@@ -280,10 +323,10 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
         else -> ANTI_FILLER_BRIDGES
     }
 
-    LaunchedEffect(selectedTab, currentQuiz.id, quizNonce) {
-        if (selectedTab == 2) {
+    LaunchedEffect(selectedTab, quizNonce, hasSubmittedCurrentQuiz) {
+        if (selectedTab == 2 && !hasSubmittedCurrentQuiz) {
             quizStartedAtMs = System.currentTimeMillis() - (elapsedQuizSec * 1000L)
-            while (true) {
+            while (!hasSubmittedCurrentQuiz) {
                 elapsedQuizSec = ((System.currentTimeMillis() - quizStartedAtMs) / 1000L).toInt().coerceAtLeast(0)
                 kotlinx.coroutines.delay(1000L)
             }
@@ -298,11 +341,9 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
 
     DisposableEffect(Unit) {
         onDispose {
+            // Stop playback/ASR on screen exit, but NEVER silently destroy an active WAV recording on bottom-tab switches!
             vm.stopOralPlayback()
             vm.stopEnglishTranscript()
-            if (vm.oralMeterFlow.value.isRecording) {
-                vm.discardOralRecording()
-            }
         }
     }
 
@@ -702,36 +743,49 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                             }
                         }
 
-                        LiquidGlassPrimaryButton(
-                            onClick = {
-                                if (!isRecording) {
-                                    val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-                                    if (granted) vm.startOralRecording() else recordMicPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                } else {
-                                    val type = when (oralMode) {
-                                        0 -> "ORAL_MATH"
-                                        1 -> "IELTS_SPEAKING"
-                                        else -> "INTERVIEW"
-                                    }
-                                    lastSubmittedSpeakingTx = transcriptState.finalTranscript.trim()
-                                    vm.clearAiCoach()
-                                    vm.stopAndSaveOralRecording(
-                                        promptTitle = activeOralPromptText,
-                                        promptType = type,
-                                        notes = activeOralSubLabel,
-                                        transcript = transcriptState.finalTranscript,
-                                        expectedNumericAnswer = if (oralMode == 0) currentOralMath.expectedNumericAnswer else null,
-                                        solutionSteps = if (oralMode == 0) currentOralMath.solutionSteps else emptyList()
-                                    )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            if (isRecording) {
+                                LiquidGlassButton(
+                                    onClick = {
+                                        vm.discardOralRecording()
+                                        vm.notifyMessage("Rekaman dibatalkan.")
+                                    },
+                                    modifier = Modifier.weight(0.34f).height(50.dp)
+                                ) {
+                                    Text("Batal", color = LockInColors.Muted, fontWeight = FontWeight.SemiBold)
                                 }
-                            },
-                            destructive = isRecording,
-                            modifier = Modifier.fillMaxWidth().height(50.dp)
-                        ) {
-                            val labelInk = if (isRecording) LockInColors.Surface else LockInColors.OnAccent
-                            PhosphorIcon(if (isRecording) R.drawable.ic_stop else R.drawable.ic_mic, tint = labelInk, size = 16.dp)
-                            Spacer(Modifier.width(8.dp))
-                            Text(if (isRecording) "Selesai Rekam" else "Mulai Rekam", color = labelInk, fontWeight = FontWeight.SemiBold)
+                            }
+                            LiquidGlassPrimaryButton(
+                                onClick = {
+                                    if (!isRecording) {
+                                        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                                        if (granted) vm.startOralRecording() else recordMicPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    } else {
+                                        val type = when (oralMode) {
+                                            0 -> "ORAL_MATH"
+                                            1 -> "IELTS_SPEAKING"
+                                            else -> "INTERVIEW"
+                                        }
+                                        lastSubmittedSpeakingTx = transcriptState.finalTranscript.trim()
+                                        vm.clearAiCoach()
+                                        vm.stopAndSaveOralRecording(
+                                            promptTitle = activeOralPromptText,
+                                            promptType = type,
+                                            notes = activeOralSubLabel,
+                                            transcript = transcriptState.finalTranscript,
+                                            expectedNumericAnswer = if (oralMode == 0) currentOralMath.expectedNumericAnswer else null,
+                                            solutionSteps = if (oralMode == 0) currentOralMath.solutionSteps else emptyList()
+                                        )
+                                    }
+                                },
+                                destructive = isRecording,
+                                modifier = Modifier.weight(if (isRecording) 0.66f else 1f).height(50.dp)
+                            ) {
+                                val labelInk = if (isRecording) LockInColors.Surface else LockInColors.OnAccent
+                                PhosphorIcon(if (isRecording) R.drawable.ic_stop else R.drawable.ic_mic, tint = labelInk, size = 16.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text(if (isRecording) "Selesai Rekam" else "Mulai Rekam", color = labelInk, fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     }
                 }
@@ -1064,6 +1118,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                                             confidence = quizConfidence,
                                             hintsUsed = hintLevel
                                         )
+                                        reviewedEval = vm.lastPracticeEval.value
                                         lastAnswerCorrect = ok
                                         showSolutionSheet = true
                                     }
@@ -1315,7 +1370,10 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
             }
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 24.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text("Transkrip Inggris (ASR)", style = MaterialTheme.typography.titleLarge, color = LockInColors.Ink)
@@ -1510,16 +1568,34 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
             }
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 24.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     StatusPill(ratingLabel)
-                    Text("${rec.durationSeconds}d · Struk ${rec.structureScore} · F0 ${rec.pitchVarianceHz.toInt()}Hz", style = MaterialTheme.typography.labelMedium, color = LockInColors.Muted)
+                    val bandLabel = rec.estimatedBand.takeIf { it.isNotBlank() }?.let { "Band ~$it · " }.orEmpty()
+                    val scoreLabel = if (rec.overallScore > 0) "${rec.overallScore}/100 · " else ""
+                    Text("$bandLabel$scoreLabel${rec.durationSeconds}d · F0 ${rec.pitchVarianceHz.toInt()}Hz", style = MaterialTheme.typography.labelMedium, color = LockInColors.Muted)
                 }
                 Text(rec.promptTitle, style = MaterialTheme.typography.titleMedium, color = LockInColors.Ink)
                 if (rec.weaknessTags.isNotBlank()) {
                     Text(rec.weaknessTags, style = MaterialTheme.typography.labelMedium, color = LockInColors.AccentHi)
+                }
+                if (rec.transcript.isNotBlank()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(LockInColors.Bg)
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text("Transkrip Ucapan", style = MaterialTheme.typography.labelSmall, color = LockInColors.Accent, fontWeight = FontWeight.SemiBold)
+                        Text(rec.transcript, style = MaterialTheme.typography.bodySmall, color = LockInColors.Ink)
+                    }
                 }
                 if (rec.coachingAdvice.isNotBlank()) {
                     Text(rec.coachingAdvice, style = MaterialTheme.typography.bodyMedium, color = LockInColors.Muted)
@@ -1652,6 +1728,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                                 confidence = LearnerConfidence.NO_CLUE,
                                 hintsUsed = hintLevel
                             )
+                            reviewedEval = vm.lastPracticeEval.value
                             lastAnswerCorrect = ok
                             showHintSheet = false
                             showSolutionSheet = true
@@ -1667,16 +1744,16 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
         }
     }
 
-    // SHEET 7: Quiz Solution & Next Drill (pinned to reviewedQuiz snapshot so level-up NEVER swaps pembahasan mid-read!)
+    // SHEET 7: Quiz Solution & Next Drill (pinned to reviewedQuiz + reviewedEval snapshot so level-up NEVER swaps pembahasan mid-read!)
     if (showSolutionSheet) {
         val displayQuiz = reviewedQuiz ?: currentQuiz
+        val displayEval = reviewedEval ?: lastPracticeEval
         CalmBottomSheet(
             onDismissRequest = { showSolutionSheet = false }
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -1684,7 +1761,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Pembahasan", style = MaterialTheme.typography.titleLarge, color = LockInColors.Ink)
                     lastAnswerCorrect?.let { ok ->
-                        val quadLabel = when (lastPracticeEval?.confidenceQuad) {
+                        val quadLabel = when (displayEval?.confidenceQuad) {
                             "RAGU_TAPI_BENAR" -> "Benar (Kurang Pede)"
                             "YAKIN_TAPI_SALAH" -> "Miskonsepsi"
                             "BELUM_PERNAH" -> "Fondasi Nol"
@@ -1729,7 +1806,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                         }
                     }
                 }
-                lastPracticeEval?.takeIf { lastAnswerCorrect != null }?.let { ev ->
+                displayEval?.takeIf { lastAnswerCorrect != null }?.let { ev ->
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()

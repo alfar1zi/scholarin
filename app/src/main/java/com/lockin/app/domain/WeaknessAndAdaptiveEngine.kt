@@ -51,14 +51,28 @@ object WeaknessAndAdaptiveEngine {
         // Exclude synthetic diagnostic self-rating seeds (empty filePath) from real acoustic DSP averages
         val sortedOral = sortedOralAll.filter { it.filePath.isNotBlank() || !it.id.startsWith("diag_") }
         val sortedAttempts = practiceAttempts.sortedByDescending { it.createdAtEpoch }
-        val stemAttempts = sortedAttempts.filter { it.nodeId !in writingIds }
-        val writingAttempts = sortedAttempts.filter { it.nodeId in writingIds }
+        val realStemAttempts = sortedAttempts.filter { it.nodeId !in writingIds && it.difficulty != "DIAGNOSTIC" }
+        val stemAttempts = if (realStemAttempts.isNotEmpty()) realStemAttempts else sortedAttempts.filter { it.nodeId !in writingIds }
+        val writingAttempts = sortedAttempts.filter { it.nodeId in writingIds && it.scratchpadStrokes > 0 }
 
         val oralScores = evaluateOralDimensions(sortedOral)
         val writtenScores = evaluateWrittenDimensions(stemAttempts, writingAttempts)
 
-        // Restrict weakest STEM exam node to MATH/PHYSICS (the pillars PracticeAndPromptGenerator actually serves)
-        val examNodes = masteryNodes.filter { it.trackType == "SCHOLARSHIP" && it.pillar in setOf("MATH", "PHYSICS") }
+        // Respect sequential curriculum prerequisites so weakestNodeId NEVER points to a locked Blok 2..8
+        val plan = AdaptiveLearningEngine.computePlan(
+            nowEpoch = System.currentTimeMillis(),
+            masteryNodes = masteryNodes,
+            practiceAttempts = practiceAttempts,
+            oralRecordings = oralRecordings
+        )
+        val unlockedStemIds = plan.skillStates
+            .filter { it.prerequisitesMet && it.pillar in setOf("MATH", "PHYSICS") }
+            .map { it.nodeId }
+            .toSet()
+
+        val realAttemptsByNode = realStemAttempts.groupBy { it.nodeId }
+        val allExamNodes = masteryNodes.filter { it.trackType == "SCHOLARSHIP" && it.pillar in setOf("MATH", "PHYSICS") }
+        val examNodes = allExamNodes.filter { it.id in unlockedStemIds || realAttemptsByNode[it.id]?.isNotEmpty() == true }.ifEmpty { allExamNodes }
         val attemptsByNode = stemAttempts.groupBy { it.nodeId }
 
         val rankedWeakNode = examNodes.minByOrNull { node ->
@@ -73,14 +87,15 @@ object WeaknessAndAdaptiveEngine {
         val weakId = rankedWeakNode?.id ?: "math_b1_algebra"
         val weakTitle = rankedWeakNode?.title ?: "Aljabar & Persamaan"
 
-        // Progressive adaptive scaffolding: ZERO_START -> FOUNDATION -> STANDARD -> OLYMPIC_SPEED
-        val recent5 = stemAttempts.take(5)
+        // Progressive adaptive scaffolding across all 4 levels: ZERO_START -> FOUNDATION -> STANDARD -> TRICKY -> OLYMPIC_SPEED
+        val recent5 = realStemAttempts.take(5)
         val recentAcc = if (recent5.isEmpty()) 0.0 else weightedAccuracy(recent5)
         val recentAvgSec = if (recent5.isEmpty()) 60.0 else recent5.map { it.durationSeconds }.average()
         val difficulty = when {
-            stemAttempts.isEmpty() -> "ZERO_START"
+            realStemAttempts.isEmpty() -> "ZERO_START"
             recentAcc < 0.60 || recentAvgSec > 85.0 -> "FOUNDATION"
-            recentAcc >= 0.82 && recentAvgSec <= 42.0 && recent5.count { it.isCorrect } >= 4 -> "OLYMPIC_SPEED"
+            recentAcc >= 0.85 && recentAvgSec <= 42.0 && recent5.count { it.isCorrect } >= 4 -> "OLYMPIC_SPEED"
+            recentAcc >= 0.72 && recentAvgSec <= 65.0 && recent5.count { it.isCorrect } >= 3 -> "TRICKY"
             else -> "STANDARD"
         }
 
@@ -185,6 +200,7 @@ object WeaknessAndAdaptiveEngine {
         val adaptiveNote = when (difficulty) {
             "ZERO_START" -> "Tahap Adaptasi Nol: Hint bertahap & kerangka 3 langkah dibuka penuh agar kamu membangun pemahaman tenang pada $weakTitle tanpa macet."
             "FOUNDATION" -> "Tahap Pondasi: Fokus akurasi & langkah bersih di Canvas pada $weakTitle sebelum mempercepat tempo (<45d)."
+            "TRICKY" -> "Tahap Lv 3 Tricky: Akurasi stabil; latih soal jebakan tanda/domain & tempo <=65 detik pada $weakTitle."
             "OLYMPIC_SPEED" -> "Tahap Speed Drill: Akurasi & kelancaran sudah kuat; hint dikurangi agar siap ujian seleksi beasiswa."
             else -> "Tahap Standar Seleksi: Mantapkan $weakTitle lalu latih menjelaskan solusinya dalam bahasa Inggris di Speaking Lab."
         }

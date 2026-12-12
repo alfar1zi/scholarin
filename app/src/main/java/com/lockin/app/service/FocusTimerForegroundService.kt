@@ -150,6 +150,7 @@ class FocusTimerForegroundService : Service() {
         val rem = ((targetEndEpochMs - System.currentTimeMillis() + 999L) / 1000L).toInt().coerceIn(0, cur.totalSeconds)
         FocusTimerStateHolder.update { it.copy(isPaused = true, remainingSeconds = rem) }
         scope.launch {
+            // Release blockApps while paused so a process kill during pause NEVER leaves a permanent phantom lock
             prefs.setActiveTimerState(
                 running = true,
                 title = cur.title,
@@ -157,7 +158,7 @@ class FocusTimerForegroundService : Service() {
                 linkedId = cur.linkedId,
                 mode = cur.mode,
                 endsAtEpoch = 0L,
-                blockApps = cur.blockApps
+                blockApps = false
             )
         }
         updateNotification()
@@ -311,7 +312,7 @@ class FocusTimerForegroundService : Service() {
         val isBreak = cur.mode == "SHORT_BREAK" || cur.mode == "LONG_BREAK"
         val notifBody = when {
             isBreak -> "Istirahat sejenak · Sosmed bebas"
-            cur.isPaused && cur.blockApps -> "Dijeda · Kunci sosmed sesi masih aktif"
+            cur.isPaused && cur.blockApps -> "Dijeda · Kunci sosmed jeda sementara"
             cur.isPaused -> "Dijeda · Belajar tambahan (sosmed bebas)"
             cur.blockApps -> "Fokus Terkunci · Sosmed diblokir | WhatsApp, AI, Chrome & YouTube bebas"
             else -> "Belajar Tambahan · Timer fokus berjalan tanpa blokir aplikasi"
@@ -333,6 +334,14 @@ class FocusTimerForegroundService : Service() {
     private fun updateNotification() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
         nm.notify(NOTIF_ID, buildNotification())
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val cur = FocusTimerStateHolder.state.value
+        if (cur.isRunning) {
+            stopAndPersist(completed = false)
+        }
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
