@@ -1,0 +1,163 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_quiz_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg_notebook"
+    android:orientation="vertical"
+    android:padding="12dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <ImageView
+            android:id="@+id/img_quiz_mascot"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:contentDescription="@string/app_name"
+            android:scaleType="fitCenter" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/txt_quiz_badge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/widget_pill_peach"
+                    android:fontFamily="@font/inter_bold"
+                    android:paddingHorizontal="8dp"
+                    android:paddingVertical="2dp"
+                    android:text="POP QUIZ!"
+                    android:textColor="#6B2D1F"
+                    android:textSize="9.5sp" />
+
+                <TextView
+                    android:id="@+id/txt_quiz_level"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="5dp"
+                    android:background="@drawable/widget_pill_sky"
+                    android:fontFamily="@font/inter_semibold"
+                    android:paddingHorizontal="7dp"
+                    android:paddingVertical="2dp"
+                    android:text="Lv 1"
+                    android:textColor="#1D4459"
+                    android:textSize="9.5sp" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/txt_quiz_topic"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:fontFamily="@font/inter_semibold"
+                android:maxLines="1"
+                android:text="Aljabar · Lv 1 Fondasi"
+                android:textColor="#556157"
+                android:textSize="10.5sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/txt_quiz_exam_tag"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/widget_pill_lavender"
+            android:fontFamily="@font/inter_bold"
+            android:paddingHorizontal="7dp"
+            android:paddingVertical="3dp"
+            android:text="Debrecen"
+            android:textColor="#3D2D66"
+            android:textSize="9.5sp" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/txt_quiz_question"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="7dp"
+        android:layout_weight="1"
+        android:ellipsize="end"
+        android:fontFamily="@font/inter_semibold"
+        android:lineSpacingExtra="2dp"
+        android:maxLines="3"
+        android:text="Selesaikan untuk x: 3x + 5 = 20."
+        android:textColor="#232B24"
+        android:textSize="13sp" />
+
+    <TextView
+        android:id="@+id/txt_quiz_hint_box"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:background="@drawable/widget_hint_box"
+        android:ellipsize="end"
+        android:fontFamily="@font/inter_medium"
+        android:maxLines="2"
+        android:paddingHorizontal="9dp"
+        android:paddingVertical="5dp"
+        android:text="Hint 1: ..."
+        android:textColor="#2F473D"
+        android:textSize="10.5sp"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="7dp"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/btn_quiz_hint"
+            android:layout_width="0dp"
+            android:layout_height="32dp"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="0.9"
+            android:background="@drawable/widget_btn_soft"
+            android:fontFamily="@font/inter_semibold"
+            android:gravity="center"
+            android:text="Hint"
+            android:textColor="#232B24"
+            android:textSize="11sp" />
+
+        <TextView
+            android:id="@+id/btn_quiz_next"
+            android:layout_width="0dp"
+            android:layout_height="32dp"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="0.9"
+            android:background="@drawable/widget_btn_soft"
+            android:fontFamily="@font/inter_semibold"
+            android:gravity="center"
+            android:text="Soal Lain"
+            android:textColor="#232B24"
+            android:textSize="11sp" />
+
+        <TextView
+            android:id="@+id/btn_quiz_solve"
+            android:layout_width="0dp"
+            android:layout_height="32dp"
+            android:layout_weight="1.35"
+            android:background="@drawable/widget_btn_primary"
+            android:fontFamily="@font/inter_bold"
+            android:gravity="center"
+            android:text="Jawab &amp; Coret"
+            android:textColor="#FAFBF8"
+            android:textSize="11sp" />
+    </LinearLayout>
+
+</LinearLayout>

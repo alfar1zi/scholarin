@@ -66,6 +66,7 @@ import com.lockin.app.service.ScheduleAlarmScheduler
 import com.lockin.app.service.ScholarshipFeedUpdater
 import com.lockin.app.service.SpeechTranscriptState
 import com.lockin.app.service.UsageStatsQuotaTracker
+import com.lockin.app.widget.ScholarinWidgetUpdater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -348,6 +349,7 @@ class MainViewModel(
             db.oralRecordingDao().insert(summary.oralSeed)
             ScratchpadDraftStore.clearAll()
             prefs.setDiagnosticCompleted(true)
+            ScholarinWidgetUpdater.refreshAll(context)
             statusMsgFlow.value = "Peta awal BKT tersimpan: ${summary.startingFocusTitle}"
             kotlinx.coroutines.withContext(Dispatchers.Main) {
                 onSaved?.invoke()
@@ -366,6 +368,7 @@ class MainViewModel(
             _lastSpeakingAudit.value = null
             _lastLevelUpEvent.value = null
             _aiCoachState.value = AiCoachUiState()
+            ScholarinWidgetUpdater.refreshAll(context)
             statusMsgFlow.value = "Seluruh progress belajar & pemetaan BKT direset ke 0%. Kamu bisa mulai ulang dari awal."
             kotlinx.coroutines.withContext(Dispatchers.Main) {
                 onDone?.invoke()
@@ -828,6 +831,7 @@ class MainViewModel(
         val next = if (doc.status == "READY") "SUBMITTED" else "READY"
         viewModelScope.launch(Dispatchers.IO) {
             db.documentDao().updateStatus(doc.id, next)
+            ScholarinWidgetUpdater.refreshAll(context)
         }
     }
 
@@ -867,6 +871,7 @@ class MainViewModel(
                 )
             )
             busySyncFlow.value = false
+            ScholarinWidgetUpdater.refreshAll(context)
             statusMsgFlow.value = "Terverifikasi & tersimpan: ${v.reason}"
         }
     }
@@ -988,6 +993,7 @@ class MainViewModel(
         }
         viewModelScope.launch(Dispatchers.IO) {
             db.scholarshipDao().updateStages(scholarship.id, json.encodeToString(updated))
+            ScholarinWidgetUpdater.refreshAll(context)
         }
     }
 
@@ -997,6 +1003,20 @@ class MainViewModel(
 
     fun notifyMessage(message: String) {
         statusMsgFlow.value = message
+    }
+
+    fun refreshAllWidgets() {
+        ScholarinWidgetUpdater.refreshAll(context)
+        statusMsgFlow.value = "Semua widget Layar Utama disegarkan."
+    }
+
+    fun pinWidgetToHomeScreen(providerClass: Class<out android.appwidget.AppWidgetProvider>, label: String) {
+        val ok = ScholarinWidgetUpdater.requestPinWidget(context, providerClass)
+        statusMsgFlow.value = if (ok) {
+            "Konfirmasi pemasangan $label dibuka oleh launcher."
+        } else {
+            "Launcher HP ini perlu pemasangan manual: tahan area kosong Layar Utama -> Widget -> Scholarin."
+        }
     }
 
     fun submitPracticeAnswer(
@@ -1108,6 +1128,7 @@ class MainViewModel(
                     statusMsgFlow.value = "Mode Remedial aktif: kuatkan 2 soal pondasi dulu sebelum lanjut ke Lv ${nextSkill.unlockedLevel}."
                 }
             }
+            ScholarinWidgetUpdater.refreshAll(context)
         }
         statusMsgFlow.value = if (correct) {
             "Benar (${durationSeconds}d): ${eval.diagnosticFeedback}"
@@ -1148,6 +1169,7 @@ class MainViewModel(
                 if (eval.passedTarget) {
                     db.masteryDao().addProblems("eng_academic_writing", 1)
                 }
+                ScholarinWidgetUpdater.refreshAll(context)
             }
             statusMsgFlow.value = "Writing dievaluasi: ~Band ${eval.estimatedBand} (${eval.wordCount} kata · skor ${eval.overallScore}/100)."
         } else {
@@ -1285,6 +1307,7 @@ class MainViewModel(
                 prefs.setLastPlannedDateWib(markPlannedDateIso)
             }
             ScheduleAlarmScheduler.scheduleAll(context, db.scheduleDao().getAllOnce())
+            ScholarinWidgetUpdater.refreshAll(context)
             statusMsgFlow.value = "Jam belajar tersimpan & alarm WIB diperbarui."
         }
     }
@@ -1428,6 +1451,7 @@ class MainViewModel(
             }
             // Clear transcript after saving so it never leaks into the next prompt
             speechTranscriber.clear()
+            ScholarinWidgetUpdater.refreshAll(context)
             busySyncFlow.value = false
             statusMsgFlow.value = "Speaking diaudit (~Band ${audit.estimatedBand} | ${audit.overallScore}/100): ${audit.summaryAdvice}"
         }

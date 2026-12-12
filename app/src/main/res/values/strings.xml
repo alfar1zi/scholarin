@@ -3,4 +3,12 @@
     <string name="app_name">Scholarin</string>
     <string name="accessibility_service_label">Scholarin App Blocker</string>
     <string name="accessibility_service_description">Deteksi pembukaan aplikasi sosmed/distraksi secara lokal saat jadwal belajar atau fokus terkunci aktif, sambil tetap mengizinkan WhatsApp, Gemini, ChatGPT, Chrome, dan YouTube.</string>
+    <string name="widget_activity_label">Scholarin · Activity Heatmap</string>
+    <string name="widget_activity_desc">Grafik aktivitas belajar 12 minggu ala GitHub dengan streak dan stiker maskot.</string>
+    <string name="widget_quiz_label">Scholarin · Pop Quiz &amp; Review</string>
+    <string name="widget_quiz_desc">Kartu soal review langsung di layar utama lengkap dengan tombol Intip Hint, Soal Lain, dan Jawab.</string>
+    <string name="widget_scholarship_label">Scholarin · Beasiswa &amp; Deadline</string>
+    <string name="widget_scholarship_desc">Persentase berkas beasiswa terisi, hitung mundur H-XX, dan tanggal tenggat terdekat.</string>
+    <string name="widget_vibe_label">Scholarin · Daily Lock-In Vibe</string>
+    <string name="widget_vibe_desc">Widget stiker maskot 2x2 dengan kesiapan BKT, streak, dan jadwal WIB berikutnya.</string>
 </resources>

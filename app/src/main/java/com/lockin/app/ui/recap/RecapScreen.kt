@@ -4,6 +4,7 @@ import android.accounts.AccountManager
 import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
@@ -43,13 +45,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lockin.app.BuildConfig
 import com.lockin.app.R
+import com.lockin.app.domain.WidgetDataAggregator
 import com.lockin.app.domain.WibTimeConverter
+import com.lockin.app.widget.ActivityHeatmapWidgetProvider
+import com.lockin.app.widget.DailyVibeWidgetProvider
+import com.lockin.app.widget.FlashQuizWidgetProvider
+import com.lockin.app.widget.ScholarshipCountdownWidgetProvider
+import com.lockin.app.widget.WidgetStickerRenderer
 import com.lockin.app.ui.MainUiState
 import com.lockin.app.ui.MainViewModel
 import com.lockin.app.ui.components.BentoTile
@@ -84,6 +95,7 @@ fun RecapScreen(
     var showBackupSheet by remember { mutableStateOf(false) }
     var showUpdateSheet by remember { mutableStateOf(false) }
     var showAiCoachSheet by remember { mutableStateOf(false) }
+    var showWidgetsSheet by remember { mutableStateOf(false) }
     var showResetConfirmDialog by remember { mutableStateOf(false) }
     var showEmailLinkDialog by remember { mutableStateOf(false) }
     var manualEmail by remember(state.settings.googleEmail) { mutableStateOf(state.settings.googleEmail) }
@@ -303,6 +315,15 @@ fun RecapScreen(
                         valueColor = if (state.permissions.allGranted) LockInColors.Good else LockInColors.Amber,
                         leadingIconRes = R.drawable.ic_shield,
                         onClick = { onOpenBlocker?.invoke() ?: run { showBlockerSettings = true } }
+                    )
+                    IosGroupDivider(startIndent = 62.dp)
+                    IosDisclosureRow(
+                        title = "Widget Layar Utama",
+                        subtitle = "Heatmap GitHub, Pop Quiz, Beasiswa & Stiker",
+                        value = "4 Widget",
+                        valueColor = LockInColors.AccentHi,
+                        leadingIconRes = R.drawable.ic_sparkles,
+                        onClick = { showWidgetsSheet = true }
                     )
                     IosGroupDivider(startIndent = 62.dp)
                     IosDisclosureRow(
@@ -660,6 +681,189 @@ fun RecapScreen(
                     style = MaterialTheme.typography.labelSmall,
                     color = LockInColors.Subtle
                 )
+                Spacer(Modifier.height(24.dp))
+            }
+        }
+    }
+
+    // SHEET 5: Gen-Z Playful Home Screen Widgets Studio (Live Previews + 1-Tap Pin)
+    if (showWidgetsSheet) {
+        val ctx = LocalContext.current
+        val nowMs = remember { System.currentTimeMillis() }
+        val actData = remember(state.sessions, state.practiceAttempts, state.oralRecordings) {
+            WidgetDataAggregator.buildActivityHeatmap(nowMs, state.sessions, state.practiceAttempts, state.oralRecordings)
+        }
+        val quizData = remember(state.masteryNodes, state.practiceAttempts, state.oralRecordings, state.settings) {
+            WidgetDataAggregator.buildFlashQuizCard(nowMs, state.masteryNodes, state.practiceAttempts, state.oralRecordings, state.settings)
+        }
+        val schData = remember(state.scholarships, state.documents, state.achievements, state.masteryNodes, state.settings, state.adaptivePlan) {
+            WidgetDataAggregator.buildScholarshipCountdown(
+                nowEpoch = nowMs,
+                scholarships = state.scholarships,
+                documents = state.documents,
+                achievements = state.achievements,
+                masteryNodes = state.masteryNodes,
+                settings = state.settings,
+                adaptiveReadinessPercent = state.adaptivePlan.overallReadinessPercent,
+                json = vm.json
+            )
+        }
+        val vibeData = remember(state.sessions, state.practiceAttempts, state.oralRecordings, state.masteryNodes, state.schedules, state.settings) {
+            WidgetDataAggregator.buildDailyVibe(nowMs, state.sessions, state.practiceAttempts, state.oralRecordings, state.masteryNodes, state.schedules, state.settings)
+        }
+
+        val heatmapPreview = remember(actData) { WidgetStickerRenderer.renderActivityHeatmap(ctx, actData).asImageBitmap() }
+        val gaugePreview = remember(schData) { WidgetStickerRenderer.renderScholarshipGauge(ctx, schData.primary).asImageBitmap() }
+        val vibePreview = remember(vibeData) { WidgetStickerRenderer.renderDailyVibeCard(ctx, vibeData).asImageBitmap() }
+        val mascotPreview = remember(actData.mood) { WidgetStickerRenderer.renderMascotSticker(ctx, actData.mood, 112, 6f).asImageBitmap() }
+
+        CalmBottomSheet(
+            onDismissRequest = { showWidgetsSheet = false }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Widget Layar Utama", style = MaterialTheme.typography.titleLarge, color = LockInColors.Ink)
+                    StatusPill("Gen-Z Pack · 4")
+                }
+                Text(
+                    text = "Pasang langsung ke Layar Utama HP-mu dengan 1 ketuk, lengkap dengan stiker maskot Scholarin, washi tape, dan data live dari progresmu.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = LockInColors.Muted
+                )
+
+                // Widget 1: Activity Heatmap (GitHub Style)
+                BentoTile {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("1. Study Activity Heatmap (4x2)", style = MaterialTheme.typography.titleMedium, color = LockInColors.Ink)
+                                Text("Grafik kontribusi 12 minggu ala GitHub + streak & stiker.", style = MaterialTheme.typography.labelSmall, color = LockInColors.Muted)
+                            }
+                            StatusPill(actData.vibeTag, fg = LockInColors.AccentHi, bg = LockInColors.AccentBg)
+                        }
+                        Image(
+                            bitmap = heatmapPreview,
+                            contentDescription = "Preview Activity Heatmap",
+                            contentScale = ContentScale.FillWidth,
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                        )
+                        LiquidGlassPrimaryButton(
+                            onClick = { vm.pinWidgetToHomeScreen(ActivityHeatmapWidgetProvider::class.java, "Activity Heatmap") },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Pasang Activity Heatmap", color = LockInColors.OnAccent, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+
+                // Widget 2: Flash Quiz & Spaced Review Card
+                BentoTile {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Image(
+                                bitmap = mascotPreview,
+                                contentDescription = "Stiker Scholarin",
+                                modifier = Modifier.size(46.dp)
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text("2. Pop Quiz & Review Card (4x2)", style = MaterialTheme.typography.titleMedium, color = LockInColors.Ink)
+                                Text("${quizData.badgeText} · ${quizData.problem.topicLabel}", style = MaterialTheme.typography.labelSmall, color = LockInColors.AccentHi)
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(LockInColors.Bg)
+                                .border(0.75.dp, LockInColors.Hairline, RoundedCornerShape(14.dp))
+                                .padding(12.dp)
+                        ) {
+                            Text(
+                                text = quizData.problem.question,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = LockInColors.Ink,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Text(
+                            text = "Punya tombol interaktif langsung di widget: Hint, Soal Lain, & Jawab.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = LockInColors.Muted
+                        )
+                        LiquidGlassPrimaryButton(
+                            onClick = { vm.pinWidgetToHomeScreen(FlashQuizWidgetProvider::class.java, "Pop Quiz Card") },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Pasang Pop Quiz Card", color = LockInColors.OnAccent, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+
+                // Widget 3: Scholarship Countdown & Completion %
+                BentoTile {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("3. Beasiswa & Deadline (4x2)", style = MaterialTheme.typography.titleMedium, color = LockInColors.Ink)
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Image(
+                                bitmap = gaugePreview,
+                                contentDescription = "Preview Beasiswa Gauge",
+                                modifier = Modifier.size(92.dp)
+                            )
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                StatusPill(schData.vibeStamp, fg = LockInColors.AccentHi, bg = LockInColors.AccentBg)
+                                Text(schData.primary?.shortName ?: "Target Beasiswa", style = MaterialTheme.typography.titleMedium, color = LockInColors.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    text = schData.primary?.let { "Tenggat: ${it.deadlineDateLabel} (H-${it.daysRemaining})" } ?: "Jadwal beasiswa aktif",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = LockInColors.AccentHi
+                                )
+                                Text("${schData.overallDocsReady}/${schData.overallDocsTotal} berkas terverifikasi", style = MaterialTheme.typography.labelSmall, color = LockInColors.Muted)
+                            }
+                        }
+                        LiquidGlassPrimaryButton(
+                            onClick = { vm.pinWidgetToHomeScreen(ScholarshipCountdownWidgetProvider::class.java, "Beasiswa Countdown") },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Pasang Widget Beasiswa", color = LockInColors.OnAccent, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+
+                // Widget 4: Daily Lock-In Vibe 2x2 Sticker Card
+                BentoTile {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Text("4. Daily Lock-In Vibe (2x2)", style = MaterialTheme.typography.titleMedium, color = LockInColors.Ink)
+                            Text("Stiker maskot dinamis + washi tape + BKT + streak + jam WIB berikutnya.", style = MaterialTheme.typography.labelSmall, color = LockInColors.Muted)
+                        }
+                        Image(
+                            bitmap = vibePreview,
+                            contentDescription = "Preview Daily Vibe 2x2",
+                            modifier = Modifier.size(186.dp).clip(RoundedCornerShape(22.dp))
+                        )
+                        LiquidGlassPrimaryButton(
+                            onClick = { vm.pinWidgetToHomeScreen(DailyVibeWidgetProvider::class.java, "Daily Lock-In Vibe") },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Pasang Daily Vibe 2x2", color = LockInColors.OnAccent, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+
+                LiquidGlassButton(
+                    onClick = { vm.refreshAllWidgets() },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Segarkan Semua Widget Sekarang", color = LockInColors.Ink, fontWeight = FontWeight.SemiBold)
+                }
                 Spacer(Modifier.height(24.dp))
             }
         }

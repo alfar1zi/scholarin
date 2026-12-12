@@ -10,6 +10,7 @@ import com.lockin.app.di.appModule
 import com.lockin.app.service.AppUpdateManager
 import com.lockin.app.service.FocusTimerStateHolder
 import com.lockin.app.service.ScheduleAlarmScheduler
+import com.lockin.app.widget.ScholarinWidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -44,6 +45,7 @@ class LockInApp : Application() {
             updateManager.cleanupStaleCachedUpdates()
             ScheduleAlarmScheduler.scheduleAll(this@LockInApp, db.scheduleDao().getAllOnce())
             ScheduleAlarmScheduler.registerPeriodicWorkers(this@LockInApp)
+            ScholarinWidgetUpdater.refreshAll(this@LockInApp)
         }
     }
 

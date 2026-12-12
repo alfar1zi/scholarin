@@ -9,11 +9,11 @@
   </p>
 
   <p>
-    <a href="https://github.com/alfar1zi/lockin-scholar/releases/latest">
-      <img src="https://img.shields.io/github/v/release/alfar1zi/lockin-scholar?color=4A6B5D&label=Latest%20Release&style=for-the-badge" alt="Latest Release" />
+    <a href="https://github.com/alfar1zi/scholarin/releases/latest">
+      <img src="https://img.shields.io/github/v/release/alfar1zi/scholarin?color=4A6B5D&label=Latest%20Release&style=for-the-badge" alt="Latest Release" />
     </a>
-    <a href="https://github.com/alfar1zi/lockin-scholar/actions/workflows/release-apk.yml">
-      <img src="https://img.shields.io/github/actions/workflow/status/alfar1zi/lockin-scholar/release-apk.yml?label=Release%20CI&style=for-the-badge&color=4E6E80" alt="Release CI" />
+    <a href="https://github.com/alfar1zi/scholarin/actions/workflows/release-apk.yml">
+      <img src="https://img.shields.io/github/actions/workflow/status/alfar1zi/scholarin/release-apk.yml?label=Release%20CI&style=for-the-badge&color=4E6E80" alt="Release CI" />
     </a>
     <img src="https://img.shields.io/badge/Kotlin-2.0%20%7C%20Compose-4A6B5D?style=for-the-badge" alt="Kotlin and Compose" />
     <img src="https://img.shields.io/badge/Android-API%2026%2B-7D6652?style=for-the-badge" alt="Android API 26+" />
@@ -165,7 +165,7 @@ sequenceDiagram
     CI->>CI: Verify v2/v3 cert (reject debug key) & generate checksums.txt
     CI->>GH: Publish Scholarin-v2.x.y.apk + checksums.txt
 
-    App->>GH: Silent check GET /repos/alfar1zi/lockin-scholar/releases/latest
+    App->>GH: Silent check GET /repos/alfar1zi/scholarin/releases/latest
     GH-->>App: Release metadata (tag_name, APK URL, checksums.txt URL)
     App->>App: SemVer compare (remote > installed) -> show calm Update Banner
 

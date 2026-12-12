@@ -250,6 +250,7 @@ class FocusTimerForegroundService : Service() {
                             db.masteryDao().addMinutes(cur.linkedId, loggedMins)
                         }
                     }
+                    com.lockin.app.widget.ScholarinWidgetUpdater.refreshAll(this@FocusTimerForegroundService)
                 }
                 if (completed) {
                     notifyCompleted(cur.title, elapsedSeconds / 60)

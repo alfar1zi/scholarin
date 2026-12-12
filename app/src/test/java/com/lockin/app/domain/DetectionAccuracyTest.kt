@@ -1066,4 +1066,68 @@ class DetectionAccuracyTest {
         )
         assertTrue("Strong ASR transcript (${withGoodAsr.overallScore}) must score >= audio-only (${noAsr.overallScore})", withGoodAsr.overallScore >= noAsr.overallScore)
     }
+
+    @Test
+    fun widgetDataAggregatorBuildsHeatmapQuizScholarshipAndDailyVibeAccurately() {
+        val now = java.time.ZonedDateTime.of(2026, 12, 12, 14, 0, 0, 0, WibTimeConverter.WIB_ZONE).toInstant().toEpochMilli()
+        val dayMs = 86_400_000L
+
+        val sessions = listOf(
+            com.lockin.app.data.local.FocusSessionEntity("s1", now - 3600_000L, now, 3000, "MATH", "math_b1_algebra", "Aljabar", "DEEP_WORK", true),
+            com.lockin.app.data.local.FocusSessionEntity("s2", now - dayMs, now - dayMs + 2700_000L, 2700, "MATH", "math_b1_algebra", "Aljabar", "DEEP_WORK", true)
+        )
+        val attempts = listOf(
+            PracticeAttemptEntity("a1", "math_b1_algebra", "Aljabar", "FOUNDATION", true, 25, "LANCAR", 0, 0, 1, "", "", now - 1800_000L),
+            PracticeAttemptEntity("a2", "math_b1_algebra", "Aljabar", "FOUNDATION", true, 22, "LANCAR", 0, 0, 1, "", "", now - 900_000L)
+        )
+        val heatmap = WidgetDataAggregator.buildActivityHeatmap(now, sessions, attempts, emptyList(), weekColumns = 12)
+        assertEquals(12, heatmap.weeks.size)
+        assertEquals(7, heatmap.weeks.first().size)
+        assertTrue("2 consecutive active days should yield streak >= 2, got ${heatmap.streakDays}", heatmap.streakDays >= 2)
+        assertTrue("Active days count should be >= 2", heatmap.activeDaysCount >= 2)
+        assertTrue("Today's cell must have intensity level >= 2", heatmap.weeks.flatten().first { it.isToday }.level >= 2)
+
+        val nodes = listOf(
+            MasteryNodeEntity("math_b1_algebra", "MATH", "SCHOLARSHIP", 1, "Blok 1: Aljabar", "", 20, 2, 120, 50, "LEARNED", "", "[]"),
+            MasteryNodeEntity("math_b4_calculus", "MATH", "SCHOLARSHIP", 4, "Blok 4: Limit, Turunan & Integral", "", 20, 0, 120, 0, "UNSTARTED", "", "[]")
+        )
+        val quiz1 = WidgetDataAggregator.buildFlashQuizCard(now, nodes, attempts, emptyList(), LockInSettings(), seedOffset = 0L)
+        val quiz2 = WidgetDataAggregator.buildFlashQuizCard(now, nodes, attempts, emptyList(), LockInSettings(), seedOffset = 1L)
+        assertEquals("Flash quiz widget must pick unlocked Blok 1, never locked Blok 4", "math_b1_algebra", quiz1.problem.nodeId)
+        assertTrue("Hint 1 must be non-blank and never leak Oral English", quiz1.hint1.isNotBlank() && !quiz1.hint1.contains("Versi Inggris", true))
+        assertTrue("Different seedOffset should cycle questions cleanly", quiz1.problem.id != quiz2.problem.id)
+
+        val jan15_2027 = java.time.ZonedDateTime.of(2027, 1, 15, 23, 59, 0, 0, WibTimeConverter.WIB_ZONE).toInstant().toEpochMilli()
+        val schList = listOf(
+            com.lockin.app.data.local.ScholarshipEntity(
+                id = "sh_debrecen", name = "SH: University of Debrecen", program = "BSc CS", country = "Hungaria",
+                priorityRank = 1, fitRank = 1, status = "OPEN", openDateEpoch = now - dayMs, deadlineEpoch = jan15_2027,
+                deadlineApprox = "15 Jan 2027", portalUrl = "", infoUrl = "", guidelinePdfUrl = "", feeText = "Gratis",
+                fitSummary = "CS", stagesJson = """[{"order":1,"title":"Daftar","date":"Jan 2027","steps":[],"completed":true},{"order":2,"title":"Ujian","date":"Mar 2027","steps":[],"completed":false}]""", notes = ""
+            )
+        )
+        val docs = listOf(
+            ScholarshipDocumentEntity("d1", null, "Ijazah", "ACADEMIC", "READY", "/tmp/ijazah.pdf", "h1", "", null, 0L, ""),
+            ScholarshipDocumentEntity("d2", null, "Paspor", "ID", "PENDING", null, null, "", null, 0L, "")
+        )
+        val schData = WidgetDataAggregator.buildScholarshipCountdown(
+            nowEpoch = now,
+            scholarships = schList,
+            documents = docs,
+            achievements = emptyList(),
+            masteryNodes = nodes,
+            settings = LockInSettings(),
+            adaptiveReadinessPercent = 40,
+            json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        )
+        assertNotNull(schData.primary)
+        assertEquals("HU", schData.primary!!.countryCode)
+        assertTrue("Deadline label must include 15 Jan 2027, got: ${schData.primary!!.deadlineDateLabel}", schData.primary!!.deadlineDateLabel.contains("15 Jan 2027"))
+        assertTrue("Completion % must reflect 1/2 docs + 1/2 stages + 40% readiness (~48%), got ${schData.primary!!.completionPercent}", schData.primary!!.completionPercent in 35..65)
+        assertTrue("Days remaining should be ~34 days", schData.primary!!.daysRemaining in 32L..36L)
+
+        val vibe = WidgetDataAggregator.buildDailyVibe(now, sessions, attempts, emptyList(), nodes, emptyList(), LockInSettings())
+        assertEquals(50, vibe.todayMinutes)
+        assertEquals(WidgetMascotMood.LOCKED_IN, vibe.mood)
+    }
 }

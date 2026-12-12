@@ -1,6 +1,7 @@
 package com.lockin.app
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -55,7 +56,11 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.lockin.app.ui.FocusNavigationRequest
 import com.lockin.app.ui.MainViewModel
+import com.lockin.app.widget.WidgetIntentExtras
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import com.lockin.app.ui.components.DiagnosticPlacementDialog
 import com.lockin.app.ui.components.EmilEaseOut
 import com.lockin.app.ui.components.FloatingNavPill
@@ -70,9 +75,19 @@ import com.lockin.app.ui.theme.LockInTheme
 import com.lockin.app.ui.today.TodayScreen
 import org.koin.androidx.compose.koinViewModel
 
+private data class WidgetDeepLink(
+    val tab: Int,
+    val focusSubTab: Int? = null,
+    val nodeId: String? = null,
+    val nonce: Long = System.nanoTime()
+)
+
 class MainActivity : ComponentActivity() {
+    private val pendingWidgetLink = MutableStateFlow<WidgetDeepLink?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        dispatchWidgetIntent(intent)
         setContent {
             val vm: MainViewModel = koinViewModel()
             LockInTheme {
@@ -88,23 +103,66 @@ class MainActivity : ComponentActivity() {
                     ctrl.isAppearanceLightStatusBars = true
                     ctrl.isAppearanceLightNavigationBars = true
                 }
-                LockInRoot(vm = vm)
+                LockInRoot(
+                    vm = vm,
+                    widgetDeepLinkFlow = pendingWidgetLink,
+                    onConsumeWidgetLink = { pendingWidgetLink.value = null }
+                )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        dispatchWidgetIntent(intent)
+    }
+
+    private fun dispatchWidgetIntent(incoming: Intent?) {
+        if (incoming == null || !incoming.hasExtra(WidgetIntentExtras.EXTRA_TAB)) return
+        val tab = incoming.getIntExtra(WidgetIntentExtras.EXTRA_TAB, 0).coerceIn(0, 4)
+        val subTab = if (incoming.hasExtra(WidgetIntentExtras.EXTRA_FOCUS_SUBTAB)) {
+            incoming.getIntExtra(WidgetIntentExtras.EXTRA_FOCUS_SUBTAB, 0).coerceIn(0, 3)
+        } else null
+        val nodeId = incoming.getStringExtra(WidgetIntentExtras.EXTRA_NODE_ID)
+        pendingWidgetLink.value = WidgetDeepLink(tab = tab, focusSubTab = subTab, nodeId = nodeId)
+        incoming.removeExtra(WidgetIntentExtras.EXTRA_TAB)
+        incoming.removeExtra(WidgetIntentExtras.EXTRA_FOCUS_SUBTAB)
+        incoming.removeExtra(WidgetIntentExtras.EXTRA_NODE_ID)
     }
 }
 
 @Composable
-private fun LockInRoot(vm: MainViewModel = koinViewModel()) {
+private fun LockInRoot(
+    vm: MainViewModel = koinViewModel(),
+    widgetDeepLinkFlow: StateFlow<WidgetDeepLink?>,
+    onConsumeWidgetLink: () -> Unit
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val state by vm.uiState.collectAsState()
     val scratchpadReq by vm.scratchpadRequest.collectAsState()
     val aiCoachState by vm.aiCoachState.collectAsState()
     val showDiagnostic by vm.showDiagnostic.collectAsState()
+    val widgetLink by widgetDeepLinkFlow.collectAsState()
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var openBlockerDirectly by rememberSaveable { mutableIntStateOf(0) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(widgetLink?.nonce) {
+        val link = widgetLink ?: return@LaunchedEffect
+        openBlockerDirectly = 0
+        selectedTab = link.tab
+        if (link.tab == 1 && link.focusSubTab != null) {
+            vm.requestFocusNavigation(
+                FocusNavigationRequest(
+                    subTab = link.focusSubTab,
+                    nodeId = link.nodeId
+                )
+            )
+        }
+        onConsumeWidgetLink()
+    }
 
     // Refresh permissions, auto-resume verified APK install after Settings return, and check new GitHub tags
     DisposableEffect(lifecycleOwner) {

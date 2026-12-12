@@ -79,6 +79,56 @@
             </intent-filter>
         </receiver>
 
+        <receiver
+            android:name=".widget.ActivityHeatmapWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_activity_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_activity" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.FlashQuizWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_quiz_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.lockin.app.widget.ACTION_QUIZ_TOGGLE_HINT" />
+                <action android:name="com.lockin.app.widget.ACTION_QUIZ_NEXT" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_quiz" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.ScholarshipCountdownWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_scholarship_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_scholarship" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.DailyVibeWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_vibe_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_daily_vibe" />
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
