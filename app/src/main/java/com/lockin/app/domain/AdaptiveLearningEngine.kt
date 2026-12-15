@@ -1,6 +1,7 @@
 package com.lockin.app.domain
 
 import com.lockin.app.data.local.MasteryNodeEntity
+import com.lockin.app.data.local.MockExamSessionEntity
 import com.lockin.app.data.local.OralDrillRecordingEntity
 import com.lockin.app.data.local.PracticeAttemptEntity
 import kotlin.math.exp
@@ -69,7 +70,12 @@ data class SkillMasteryState(
     val hasRealPractice: Boolean = false,
     val gateChecks: List<ProgressionGateCheck> = emptyList(),
     val isScholarshipQualified: Boolean = false,
-    val qualificationLabel: String = "BELUM TERUKUR"
+    val qualificationLabel: String = "BELUM TERUKUR",
+    val readyForPromotionExam: Boolean = false,
+    val pendingExamTargetLevel: Int? = null,
+    val pendingExamBlueprintId: String? = null,
+    val pendingExamPassPercent: Int = 80,
+    val passedPromotionExamsCount: Int = 0
 )
 
 data class AdaptiveLearningPlan(
@@ -102,7 +108,10 @@ private data class LevelTraceSummary(
     val targetForNext: Int,
     val remedialActive: Boolean,
     val blockCleared: Boolean,
-    val requirementText: String
+    val requirementText: String,
+    val readyForPromotionExam: Boolean = false,
+    val pendingExamTargetLevel: Int? = null,
+    val passedPromotionExamsCount: Int = 0
 )
 
 /**
@@ -150,7 +159,8 @@ object AdaptiveLearningEngine {
         masteryNodes: List<MasteryNodeEntity>,
         practiceAttempts: List<PracticeAttemptEntity>,
         oralRecordings: List<OralDrillRecordingEntity>,
-        mextEnabled: Boolean = false
+        mextEnabled: Boolean = false,
+        mockExamSessions: List<MockExamSessionEntity>? = null
     ): AdaptiveLearningPlan {
         val examNodes = masteryNodes
             .filter { it.trackType == "SCHOLARSHIP" && (mextEnabled || it.pillar != "JAPANESE") }
@@ -235,11 +245,19 @@ object AdaptiveLearningEngine {
                     rawCountMap[node.id] = atts.size
                     realCountMap[node.id] = atts.count { it.difficulty != "DIAGNOSTIC" }
                     reviewDueMap[node.id] = tr.due
+                    val passedPromoLevels = mockExamSessions?.let { sessions ->
+                        (2..4).filter { tgt ->
+                            val bpId = PromotionExamEngine.blueprintIdFor(node.id, tgt)
+                            val minPass = PromotionExamEngine.passPercentForTargetLevel(tgt)
+                            sessions.any { it.blueprintId == bpId && it.scorePercent >= minPass }
+                        }.toSet()
+                    }
                     levelSummaryMap[node.id] = traceStemLevelProgress(
                         attemptsOldestFirst = atts,
                         bktPct = (tr.pL * 100.0).roundToInt(),
                         isStageProven = node.stage == "PROVEN",
-                        bktTimeline = tr.bktAfterRealAttempt
+                        bktTimeline = tr.bktAfterRealAttempt,
+                        passedPromoLevels = passedPromoLevels
                     )
                 }
             }
@@ -428,7 +446,14 @@ object AdaptiveLearningEngine {
                 hasRealPractice = realCount > 0,
                 gateChecks = gates,
                 isScholarshipQualified = qualifiedNow,
-                qualificationLabel = qualLabel
+                qualificationLabel = qualLabel,
+                readyForPromotionExam = prereqsMet && lvl.readyForPromotionExam,
+                pendingExamTargetLevel = if (prereqsMet) lvl.pendingExamTargetLevel else null,
+                pendingExamBlueprintId = if (prereqsMet && lvl.pendingExamTargetLevel != null) {
+                    PromotionExamEngine.blueprintIdFor(node.id, lvl.pendingExamTargetLevel)
+                } else null,
+                pendingExamPassPercent = lvl.pendingExamTargetLevel?.let { PromotionExamEngine.passPercentForTargetLevel(it) } ?: 80,
+                passedPromotionExamsCount = lvl.passedPromotionExamsCount
             )
         }
 
@@ -511,9 +536,12 @@ object AdaptiveLearningEngine {
         attemptsOldestFirst: List<PracticeAttemptEntity>,
         bktPct: Int,
         isStageProven: Boolean,
-        bktTimeline: List<Int> = emptyList()
+        bktTimeline: List<Int> = emptyList(),
+        passedPromoLevels: Set<Int>? = null
     ): LevelTraceSummary {
         val realAttempts = attemptsOldestFirst.filter { it.difficulty != "DIAGNOSTIC" }
+        val requireExam = passedPromoLevels != null
+        val passedExamSet = passedPromoLevels ?: emptySet()
         if (isStageProven && realAttempts.isEmpty()) {
             return LevelTraceSummary(
                 unlockedLevel = 3,
@@ -522,7 +550,8 @@ object AdaptiveLearningEngine {
                 targetForNext = 3,
                 remedialActive = false,
                 blockCleared = true,
-                requirementText = "Blok lulus · 0/3 benar Lv 3 (Tricky) menuju Lv 4"
+                requirementText = "Blok lulus · 0/3 benar Lv 3 (Tricky) menuju Ujian Master Lv 4",
+                passedPromotionExamsCount = passedExamSet.size
             )
         }
 
@@ -561,23 +590,55 @@ object AdaptiveLearningEngine {
         // Chronological high-water mark so earned unlocks & block clears NEVER regress when trying harder problems
         var unlocked = 1
         var everClearedBlock = isStageProven
+        var practiceReadyLv2 = false
+        var practiceReadyLv3 = false
+        var practiceReadyLv4 = false
         val prefix = mutableListOf<PracticeAttemptEntity>()
         for (idx in realAttempts.indices) {
             prefix.add(realAttempts[idx])
             val runningBkt = bktTimeline.getOrElse(idx) { bktPct }
-            if (unlocked < 2 && checkPoolPass(prefix, 1, minCorrect = 3, minAcc = 0.68, minBkt = 50, runningBkt = runningBkt)) {
+            if (!practiceReadyLv2 && checkPoolPass(prefix, 1, minCorrect = 3, minAcc = 0.68, minBkt = 50, runningBkt = runningBkt)) {
+                practiceReadyLv2 = true
+            }
+            if (unlocked < 2 && (practiceReadyLv2 && (!requireExam || 2 in passedExamSet) || (requireExam && 2 in passedExamSet))) {
                 unlocked = 2
             }
-            if (unlocked >= 2 && unlocked < 3 && checkPoolPass(prefix, 2, minCorrect = 3, minAcc = 0.72, minBkt = 65, runningBkt = runningBkt)) {
+            if (unlocked >= 2 && !practiceReadyLv3 && checkPoolPass(prefix, 2, minCorrect = 3, minAcc = 0.72, minBkt = 65, runningBkt = runningBkt)) {
+                practiceReadyLv3 = true
+            }
+            if (unlocked >= 2 && unlocked < 3 && (practiceReadyLv3 && (!requireExam || 3 in passedExamSet) || (requireExam && 3 in passedExamSet))) {
                 unlocked = 3
                 everClearedBlock = true
             }
-            if (unlocked >= 3 && unlocked < 4 && checkPoolPass(prefix, 3, minCorrect = 3, minAcc = 0.75, minBkt = 80, runningBkt = runningBkt, maxAvgSec = 85.0)) {
+            if (unlocked >= 3 && !practiceReadyLv4 && checkPoolPass(prefix, 3, minCorrect = 3, minAcc = 0.75, minBkt = 80, runningBkt = runningBkt, maxAvgSec = 85.0)) {
+                practiceReadyLv4 = true
+            }
+            if (unlocked >= 3 && unlocked < 4 && (practiceReadyLv4 && (!requireExam || 4 in passedExamSet) || (requireExam && 4 in passedExamSet))) {
                 unlocked = 4
             }
-            if (unlocked >= 3 && runningBkt >= 65) {
+            if (unlocked >= 3 && runningBkt >= 65 && (!requireExam || 3 in passedExamSet)) {
                 everClearedBlock = true
             }
+        }
+        // Also honor passed promotion exams directly even before additional regular practice attempts
+        if (requireExam) {
+            if (2 in passedExamSet && unlocked < 2) unlocked = 2
+            if (3 in passedExamSet && unlocked < 3) {
+                unlocked = 3
+                everClearedBlock = true
+            }
+            if (4 in passedExamSet && unlocked < 4) {
+                unlocked = 4
+                everClearedBlock = true
+            }
+        }
+
+        // Determine whether the learner has cleared practice prerequisites and now needs to pass the Promotion Exam
+        val pendingTarget: Int? = if (!requireExam) null else when {
+            unlocked == 1 && practiceReadyLv2 && 2 !in passedExamSet -> 2
+            unlocked == 2 && practiceReadyLv3 && 3 !in passedExamSet -> 3
+            unlocked == 3 && practiceReadyLv4 && 4 !in passedExamSet -> 4
+            else -> null
         }
 
         // Adaptive auto-remedial detection: last 2 attempts failed OR >=2 wrong in last 3 with latest wrong
@@ -590,10 +651,13 @@ object AdaptiveLearningEngine {
         val currentPool = realAttempts.filter { MasteryLevel.fromDifficultyCode(it.difficulty).level == unlocked }
         val progressCurrent = currentPool.takeLast(5).count { it.isCorrect }.coerceAtMost(3)
 
-        val reqText = when (unlocked) {
-            1 -> "$progressCurrent/3 benar di Lv 1 (Fondasi) + BKT >=50% untuk buka Lv 2"
-            2 -> "$progressCurrent/3 benar di Lv 2 (Terapan) + BKT >=65% untuk buka Lv 3 Tricky & Blok Berikutnya"
-            3 -> "$progressCurrent/3 benar di Lv 3 (Tricky, <=85d) + BKT >=80% untuk buka Lv 4 Master"
+        val reqText = when {
+            pendingTarget == 2 -> "Latihan Lv 1 tuntas! Lulus Ujian Kenaikan Lv 2 (10 soal variasi, min 80%) untuk naik level."
+            pendingTarget == 3 -> "Latihan Lv 2 tuntas! Lulus Ujian Kenaikan Blok (12 soal variasi, min 83%) untuk buka Lv 3 & Blok Berikutnya."
+            pendingTarget == 4 -> "Latihan Lv 3 tuntas! Lulus Ujian Master Lv 4 (12 soal variasi, min 90%) untuk gelar Master."
+            unlocked == 1 -> "$progressCurrent/3 benar di Lv 1 (Fondasi) + BKT >=50% -> buka Ujian Kenaikan Lv 2 (min 80%)"
+            unlocked == 2 -> "$progressCurrent/3 benar mandiri Lv 2 + BKT >=65% -> buka Ujian Kenaikan Blok (min 83%)"
+            unlocked == 3 -> "$progressCurrent/3 benar mandiri Lv 3 (<=85d) + BKT >=80% -> buka Ujian Master Lv 4 (min 90%)"
             else -> "Level maksimal terbuka (Lv 4 Master · BKT $bktPct%). Pertahankan tempo <50d."
         }
 
@@ -604,7 +668,10 @@ object AdaptiveLearningEngine {
             targetForNext = 3,
             remedialActive = remedialActive,
             blockCleared = everClearedBlock,
-            requirementText = reqText
+            requirementText = reqText,
+            readyForPromotionExam = pendingTarget != null,
+            pendingExamTargetLevel = pendingTarget,
+            passedPromotionExamsCount = passedExamSet.size
         )
     }
 

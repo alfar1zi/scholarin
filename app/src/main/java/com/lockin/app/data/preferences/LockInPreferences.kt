@@ -53,7 +53,9 @@ data class LockInSettings(
     val lastUpdateEtag: String = "",
     val pendingUpdateTag: String = "",
     val pendingUpdateApkPath: String = "",
-    val geminiApiKey: String = ""
+    val geminiApiKey: String = "",
+    val mathSymbolMode: Boolean = true,
+    val blockNotesJson: String = "{}"
 )
 
 class LockInPreferences(private val context: Context) {
@@ -94,6 +96,8 @@ class LockInPreferences(private val context: Context) {
         val PENDING_UPDATE_TAG = stringPreferencesKey("pending_update_tag")
         val PENDING_UPDATE_APK_PATH = stringPreferencesKey("pending_update_apk_path")
         val GEMINI_API_KEY = stringPreferencesKey("gemini_api_key")
+        val MATH_SYMBOL_MODE = booleanPreferencesKey("math_symbol_mode")
+        val BLOCK_NOTES_JSON = stringPreferencesKey("block_notes_json")
     }
 
     val settingsFlow: Flow<LockInSettings> = context.lockInDataStore.data.map { prefs ->
@@ -133,7 +137,9 @@ class LockInPreferences(private val context: Context) {
             lastUpdateEtag = prefs[Keys.LAST_UPDATE_ETAG] ?: "",
             pendingUpdateTag = prefs[Keys.PENDING_UPDATE_TAG] ?: "",
             pendingUpdateApkPath = prefs[Keys.PENDING_UPDATE_APK_PATH] ?: "",
-            geminiApiKey = prefs[Keys.GEMINI_API_KEY] ?: ""
+            geminiApiKey = prefs[Keys.GEMINI_API_KEY] ?: "",
+            mathSymbolMode = prefs[Keys.MATH_SYMBOL_MODE] ?: true,
+            blockNotesJson = prefs[Keys.BLOCK_NOTES_JSON] ?: "{}"
         )
     }
 
@@ -216,6 +222,18 @@ class LockInPreferences(private val context: Context) {
         }
     }
 
+    suspend fun setMathSymbolMode(enabled: Boolean) {
+        context.lockInDataStore.edit {
+            it[Keys.MATH_SYMBOL_MODE] = enabled
+        }
+    }
+
+    suspend fun saveBlockNotesJson(notesJson: String) {
+        context.lockInDataStore.edit {
+            it[Keys.BLOCK_NOTES_JSON] = notesJson
+        }
+    }
+
     suspend fun saveGitHubSync(
         username: String,
         token: String,
@@ -289,6 +307,10 @@ class LockInPreferences(private val context: Context) {
             it[Keys.DARK_MODE] = snapshot.darkModeEnabled
             it[Keys.DIAGNOSTIC_COMPLETED] = snapshot.diagnosticCompleted
             it[Keys.LAST_PLANNED_DATE_WIB] = snapshot.lastPlannedDateWib
+            it[Keys.MATH_SYMBOL_MODE] = snapshot.mathSymbolMode
+            if (snapshot.blockNotesJson.isNotBlank() && snapshot.blockNotesJson != "{}") {
+                it[Keys.BLOCK_NOTES_JSON] = snapshot.blockNotesJson
+            }
         }
     }
 }

@@ -39,6 +39,7 @@ import com.lockin.app.domain.MasteryLevel
 import com.lockin.app.domain.MockExamForensicReport
 import com.lockin.app.domain.NextActionRecommendation
 import com.lockin.app.domain.PracticeProblem
+import com.lockin.app.domain.PromotionExamEngine
 import com.lockin.app.domain.RecommendationEngine
 import com.lockin.app.domain.RecursiveLearnerEngine
 import com.lockin.app.domain.RecursiveLearnerProfile
@@ -489,7 +490,8 @@ class MainViewModel(
             masteryNodes = core.mastery,
             practiceAttempts = sec.attempts,
             oralRecordings = sec.recordings,
-            mextEnabled = core.settings.mextTrackEnabled
+            mextEnabled = core.settings.mextTrackEnabled,
+            mockExamSessions = sec.mockExams
         )
         val wibTodayDate = WibTimeConverter.toWibDate(now)
         val wibTodayDow = wibTodayDate.dayOfWeek.value
@@ -855,6 +857,17 @@ class MainViewModel(
         viewModelScope.launch { prefs.setDarkModeEnabled(enabled) }
     }
 
+    fun setMathSymbolMode(enabled: Boolean) {
+        viewModelScope.launch { prefs.setMathSymbolMode(enabled) }
+    }
+
+    fun saveBlockNotesMap(updatedMap: Map<String, List<com.lockin.app.domain.UserBlockNote>>) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val encoded = runCatching { json.encodeToString(updatedMap) }.getOrDefault("{}")
+            prefs.saveBlockNotesJson(encoded)
+        }
+    }
+
     fun toggleDocumentStatus(doc: ScholarshipDocumentEntity) {
         if (doc.localFileUri.isNullOrBlank()) {
             statusMsgFlow.value = "Unggah & verifikasi berkas asli dulu sebelum menandai siap/submitted."
@@ -1133,7 +1146,8 @@ class MainViewModel(
                 masteryNodes = updatedNodes,
                 practiceAttempts = snapshotState.practiceAttempts + newAttempt,
                 oralRecordings = snapshotState.oralRecordings,
-                mextEnabled = snapshotState.settings.mextTrackEnabled
+                mextEnabled = snapshotState.settings.mextTrackEnabled,
+                mockExamSessions = snapshotState.mockExamSessions
             )
             val nextSkill = nextPlan.skillStates.firstOrNull { it.nodeId == problem.nodeId }
             val newlyUnlockedBlock = nextPlan.skillStates.firstOrNull {
@@ -1150,6 +1164,18 @@ class MainViewModel(
                         unlockedLevel = nextSkill?.unlockedLevel
                     )
                     statusMsgFlow.value = msg
+                }
+                prevSkill != null && nextSkill != null && !prevSkill.readyForPromotionExam && nextSkill.readyForPromotionExam -> {
+                    val targetLvl = nextSkill.pendingExamTargetLevel ?: 2
+                    val minPct = nextSkill.pendingExamPassPercent
+                    val examName = if (targetLvl == 3) "Ujian Kenaikan Blok & Lv 3" else "Ujian Kenaikan Lv $targetLvl"
+                    _lastLevelUpEvent.value = LevelUpEvent(
+                        title = "Siap $examName!",
+                        detail = "Prasyarat latihan selesai. Lulus $examName (minimal $minPct% dari 10-12 soal variasi) untuk resmi naik tingkatan!",
+                        unlockedNodeId = nextSkill.nodeId,
+                        unlockedLevel = targetLvl
+                    )
+                    statusMsgFlow.value = "Siap $examName (min $minPct%)!"
                 }
                 prevSkill != null && nextSkill != null && nextSkill.unlockedLevel > prevSkill.unlockedLevel -> {
                     val newLvl = MasteryLevel.fromLevel(nextSkill.unlockedLevel)
@@ -1216,9 +1242,32 @@ class MainViewModel(
             report.records.filter { it.evaluation.isCorrect }.groupBy { it.nodeId }.forEach { (nid, list) ->
                 db.masteryDao().addProblems(nid, list.size)
             }
+            if (PromotionExamEngine.isPromotionBlueprint(report.blueprint.id) &&
+                report.scorePercent >= report.blueprint.passPercent
+            ) {
+                val parsed = PromotionExamEngine.parsePromotionBlueprint(report.blueprint.id)
+                if (parsed != null) {
+                    val (nodeId, tgtLvl) = parsed
+                    val title = if (tgtLvl == 3) "Lulus Ujian Kenaikan Blok!" else "Lulus Ujian Kenaikan Lv $tgtLvl!"
+                    _lastLevelUpEvent.value = LevelUpEvent(
+                        title = title,
+                        detail = "Skor ${report.scorePercent}% >= ${report.blueprint.passPercent}% (${PromotionExamEngine.buildDifficultySummary(report)}). Tingkatan baru resmi terbuka!",
+                        unlockedNodeId = nodeId,
+                        unlockedLevel = tgtLvl
+                    )
+                }
+            }
             ScholarinWidgetUpdater.refreshAll(context)
         }
-        statusMsgFlow.value = "Mock ${report.blueprint.shortBadge} tersimpan: ${report.scorePercent}% (${report.verdict.replace('_', ' ')})"
+        statusMsgFlow.value = if (PromotionExamEngine.isPromotionBlueprint(report.blueprint.id)) {
+            if (report.scorePercent >= report.blueprint.passPercent) {
+                "LULUS ${report.blueprint.shortBadge}: ${report.scorePercent}% (>= ${report.blueprint.passPercent}%)! Tingkatan baru resmi terbuka."
+            } else {
+                "BELUM LULUS ${report.blueprint.shortBadge}: ${report.scorePercent}% (butuh >= ${report.blueprint.passPercent}%). Tinjau bedah soal lalu ulangi."
+            }
+        } else {
+            "Mock ${report.blueprint.shortBadge} tersimpan: ${report.scorePercent}% (${report.verdict.replace('_', ' ')})"
+        }
     }
 
     fun submitAcademicWriting(

@@ -20,6 +20,7 @@ data class PracticeProblem(
     val levelLabel: String = "Lv 1 · Fondasi",
     val examTag: String = "SH Debrecen · MEXT · GKS",
     val conceptSummary: String = "",
+    val firstPrincipleIntro: String = "",
     val trapDiagnostics: List<Pair<Double, String>> = emptyList()
 )
 
@@ -103,7 +104,8 @@ object PracticeAndPromptGenerator {
 
     private fun enrichScaffolding(p: PracticeProblem): PracticeProblem {
         val concept = p.conceptSummary.ifBlank { defaultConceptSummary(p.nodeId, p.level) }
-        val autoHints = if (p.hints.size >= 3) p.hints else buildLevelAwareHints(p, concept)
+        val ped = FirstPrinciplesPedagogyEngine.enrich(p)
+        val autoHints = if (p.hints.size >= 3) p.hints else ped.surgicalHints
         val autoFrame = if (p.speakingFrame.isNotEmpty()) p.speakingFrame else listOf(
             "1. Buka (Identifikasi): 'First, let me identify the given equation/values for ${p.topicLabel}.'",
             "2. Langkah (Metode): '${p.oralEnglishHint}'",
@@ -111,6 +113,8 @@ object PracticeAndPromptGenerator {
         )
         return p.copy(
             conceptSummary = concept,
+            firstPrincipleIntro = p.firstPrincipleIntro.ifBlank { ped.firstPrincipleIntro },
+            solutionSteps = ped.enrichedSolutionSteps,
             hints = autoHints,
             speakingFrame = autoFrame
         )
@@ -426,16 +430,23 @@ object PracticeAndPromptGenerator {
                         val offset = k * k - xValid
                         val xExtraneous = (2 * b + 1) - xValid
                         val offsetText = if (offset >= 0) "+ $offset" else "- ${-offset}"
+                        val linCoeff = 2 * b + 1
+                        val constTerm = b * b - offset
+                        val constSignText = if (constTerm >= 0) "+ $constTerm" else "- ${-constTerm}"
+                        val f1Sign = if (-xExtraneous >= 0) "+ ${-xExtraneous}" else "- $xExtraneous"
+                        val f2Sign = if (-xValid >= 0) "+ ${-xValid}" else "- $xValid"
                         PracticeProblem(
                             id = "alg3_rad_${b}_$k",
                             nodeId = nodeId,
                             topicLabel = "Aljabar · Lv 3 Tricky (Akar Palsu)",
                             question = "Tentukan nilai x real yang memenuhi persamaan akar sqrt(x $offsetText) = x - $b.",
                             expectedNumericAnswer = xValid.toDouble(),
+                            firstPrincipleIntro = "Ini adalah persamaan bentuk akar (radical equation) dengan satu jebakan klasik yang paling sering menggugurkan peserta tes: akar palsu (extraneous root). Secara prinsip dasar (first principles), simbol akar kuadrat sqrt(...) di matematika hanya menghasilkan bilangan tidak negatif (>= 0). Saat kamu menguadratkan kedua ruas, informasi tanda positif/negatif hilang karena (-$k)^2 dan ($k)^2 sama-sama menghasilkan ${k * k}.",
                             solutionSteps = listOf(
-                                "Syarat domain ruas kanan non-negatif: x - $b >= 0 -> x >= $b.",
-                                "Kuadratkan kedua ruas: x $offsetText = (x - $b)^2 -> x^2 - ${2 * b + 1}x + ${b * b - offset} = 0.",
-                                "Faktorkan: akar yang memenuhi x >= $b hanyalah x = $xValid (x = $xExtraneous ditolak karena $xExtraneous < $b)."
+                                "Langkah 1: Kunci Syarat Batas (Domain Constraint)\nLihat ruas kanan persamaan: sqrt(x $offsetText) = x - $b. Karena hasil akar di ruas kiri tidak pernah minus (>= 0), maka ruas kanan juga wajib tidak minus:\nx - $b >= 0 => x >= $b.\nArtinya, nilai x yang sah nanti wajib >= $b. Kandidat di bawah $b otomatis gugur.",
+                                "Langkah 2: Hilangkan Akar dengan Menguadratkan Kedua Ruas\nPangkatkan dua kedua sisi persamaan:\n(sqrt(x $offsetText))^2 = (x - $b)^2.\nRuas kiri: akar dan kuadrat saling meniadakan, tersisa x $offsetText.\nRuas kanan: hati-hati, (x - $b)^2 bukan x^2 - ${b * b}! Gunakan (a - b)^2 = a^2 - 2ab + b^2 sehingga hasilnya x^2 - ${2 * b}x + ${b * b}.\nPersamaan menjadi: x $offsetText = x^2 - ${2 * b}x + ${b * b}.",
+                                "Langkah 3: Ubah ke Persamaan Kuadrat & Faktorkan\nPindahkan semua suku ruas kiri ke ruas kanan membentuk pola standar ax^2 + bx + c = 0:\nx^2 - ${linCoeff}x $constSignText = 0.\nFaktorkan menjadi (x $f1Sign)(x $f2Sign) = 0.\nDidapat dua kandidat nilai x: x_1 = $xExtraneous dan x_2 = $xValid.",
+                                "Langkah 4: Validasi ke Persamaan Awal (Saring Akar Palsu)\nJangan pernah berhenti di Langkah 3! Substitusi kedua kandidat ke persamaan asli:\nUji x = $xExtraneous: sqrt($xExtraneous $offsetText) = $xExtraneous - $b => ${kotlin.math.abs(xExtraneous - b)} = ${xExtraneous - b} (Salah / Extraneous Root karena $xExtraneous < $b).\nUji x = $xValid: sqrt($xValid $offsetText) = $xValid - $b => $k = $k (Valid).\nJadi, satu-satunya nilai x real yang memenuhi adalah $xValid."
                             ),
                             oralEnglishHint = "Because a square root is non-negative, we must enforce x >= $b before squaring both sides to reject the extraneous root.",
                             examTag = "MEXT Math B · SH Debrecen CS",

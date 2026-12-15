@@ -85,6 +85,8 @@ import com.lockin.app.ui.components.IosLargeHeader
 import com.lockin.app.ui.components.IosSectionLabel
 import com.lockin.app.ui.components.LiquidGlassButton
 import com.lockin.app.ui.components.LiquidGlassPrimaryButton
+import com.lockin.app.ui.components.MathModeTogglePill
+import com.lockin.app.ui.components.MathRichText
 import com.lockin.app.ui.components.OpalFocusOrb
 import com.lockin.app.ui.components.PhosphorIcon
 import com.lockin.app.ui.components.QuietSubTabRow
@@ -873,7 +875,16 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                                     onClick = { activeMockBlueprintId = "mock_debrecen_cs" }
                                 )
                             }
-                            Text("${elapsedQuizSec} dtk", style = MaterialTheme.typography.labelMedium, color = LockInColors.Subtle)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                MathModeTogglePill(
+                                    symbolMode = state.settings.mathSymbolMode,
+                                    onToggle = { vm.setMathSymbolMode(it) }
+                                )
+                                Text("${elapsedQuizSec}d", style = MaterialTheme.typography.labelMedium, color = LockInColors.Subtle)
+                            }
                         }
 
                         // Progressive 4-Level Gated Difficulty Bar (Lv 1 -> Lv 2 -> Lv 3 Tricky -> Lv 4 Master)
@@ -962,6 +973,23 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                                     progress = if (sk.levelTargetCorrect > 0) (sk.levelProgressCorrect.toFloat() / sk.levelTargetCorrect.toFloat()).coerceIn(0f, 1f) else 1f,
                                     color = if (sk.remedialModeActive) LockInColors.Amber else LockInColors.Accent
                                 )
+                                if (sk.readyForPromotionExam && !sk.pendingExamBlueprintId.isNullOrBlank()) {
+                                    val tgt = sk.pendingExamTargetLevel ?: 2
+                                    LiquidGlassPrimaryButton(
+                                        onClick = { activeMockBlueprintId = sk.pendingExamBlueprintId },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = if (tgt == 3) {
+                                                "Ikuti Ujian Kenaikan Blok & Lv 3 (Min ${sk.pendingExamPassPercent}%)"
+                                            } else {
+                                                "Ikuti Ujian Kenaikan Lv $tgt (Min ${sk.pendingExamPassPercent}%)"
+                                            },
+                                            color = LockInColors.OnAccent,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
                             }
                         }
 
@@ -974,7 +1002,12 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                             StatusPill(text = currentQuiz.examTag.substringBefore(" · "), fg = LockInColors.Muted, bg = LockInColors.SurfaceAlt)
                         }
 
-                        Text(currentQuiz.question, style = MaterialTheme.typography.titleLarge, color = LockInColors.Ink)
+                        MathRichText(
+                            text = currentQuiz.question,
+                            symbolMode = state.settings.mathSymbolMode,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = LockInColors.Ink
+                        )
 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             QuietChip(
@@ -1728,14 +1761,16 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Panduan & Hint (${currentQuiz.levelLabel.substringBefore(" · ")})", style = MaterialTheme.typography.titleLarge, color = LockInColors.Ink)
-                    StatusPill("$hintLevel / ${currentQuiz.hints.size}")
+                    Text("Panduan & Hint (${currentQuiz.levelLabel.substringBefore(" · ")})", style = MaterialTheme.typography.titleLarge, color = LockInColors.Ink, modifier = Modifier.weight(1f))
+                    MathModeTogglePill(symbolMode = state.settings.mathSymbolMode, onToggle = { vm.setMathSymbolMode(it) })
+                    Spacer(Modifier.width(6.dp))
+                    StatusPill("$hintLevel/${currentQuiz.hints.size}")
                 }
                 currentQuiz.hints.take(hintLevel.coerceAtLeast(1)).forEachIndexed { i, h ->
                     val tierTitle = when (i) {
-                        0 -> "Hint 1 · Konsep & Rumus"
-                        1 -> "Hint 2 · Setup Langkah Pertama"
-                        else -> "Hint 3 · Cek Jebakan & Verifikasi"
+                        0 -> "Hint 1 · Prinsip Dasar & Jebakan"
+                        1 -> "Hint 2 · Rencana Langkah Pertama"
+                        else -> "Hint 3 · Jembatan & Uji Validasi"
                     }
                     Column(
                         modifier = Modifier
@@ -1746,7 +1781,12 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                     ) {
                         Text(tierTitle, style = MaterialTheme.typography.labelSmall, color = LockInColors.Accent, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.height(2.dp))
-                        Text(h, style = MaterialTheme.typography.bodyMedium, color = LockInColors.Ink)
+                        MathRichText(
+                            text = h,
+                            symbolMode = state.settings.mathSymbolMode,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = LockInColors.Ink
+                        )
                     }
                 }
                 if (hintLevel < currentQuiz.hints.size) {
@@ -1951,8 +1991,42 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                         }
                     }
                 }
+                if (displayQuiz.firstPrincipleIntro.isNotBlank()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(LockInColors.AccentBg)
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("Prinsip Dasar (First Principles)", style = MaterialTheme.typography.labelMedium, color = LockInColors.AccentHi, fontWeight = FontWeight.Bold)
+                            MathModeTogglePill(symbolMode = state.settings.mathSymbolMode, onToggle = { vm.setMathSymbolMode(it) })
+                        }
+                        MathRichText(
+                            text = displayQuiz.firstPrincipleIntro,
+                            symbolMode = state.settings.mathSymbolMode,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = LockInColors.Ink
+                        )
+                    }
+                }
                 displayQuiz.solutionSteps.forEachIndexed { idx, step ->
-                    Text("${idx + 1}. $step", style = MaterialTheme.typography.bodyMedium, color = LockInColors.Ink)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(LockInColors.Bg)
+                            .padding(11.dp)
+                    ) {
+                        MathRichText(
+                            text = if (step.startsWith("Langkah ")) step else "Langkah ${idx + 1}: $step",
+                            symbolMode = state.settings.mathSymbolMode,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = LockInColors.Ink
+                        )
+                    }
                 }
                 lastCanvasResult?.let { cr ->
                     LiquidGlassButton(
@@ -2306,6 +2380,9 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
     if (activeMockBlueprintId != null) {
         ScholarshipMockExamDialog(
             initialBlueprintId = activeMockBlueprintId,
+            symbolMode = state.settings.mathSymbolMode,
+            onToggleSymbolMode = { vm.setMathSymbolMode(it) },
+            nodeTitleResolver = { nid -> state.masteryNodes.firstOrNull { it.id == nid }?.title ?: nid },
             onDismiss = { activeMockBlueprintId = null },
             onReportFinished = { report -> vm.submitMockExamReport(report) }
         )

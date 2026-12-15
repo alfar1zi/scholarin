@@ -46,6 +46,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.lockin.app.R
 import com.lockin.app.domain.MockExamForensicReport
 import com.lockin.app.domain.MockQuestionItem
+import com.lockin.app.domain.PromotionExamEngine
 import com.lockin.app.domain.ScholarshipExamBlueprint
 import com.lockin.app.domain.ScholarshipExamBlueprintEngine
 import com.lockin.app.ui.theme.LockInColors
@@ -54,12 +55,26 @@ import kotlinx.coroutines.delay
 @Composable
 fun ScholarshipMockExamDialog(
     initialBlueprintId: String? = null,
+    symbolMode: Boolean = true,
+    onToggleSymbolMode: (Boolean) -> Unit = {},
+    nodeTitleResolver: (String) -> String = { it },
     onDismiss: () -> Unit,
     onReportFinished: (MockExamForensicReport) -> Unit
 ) {
+    val promoParsed = remember(initialBlueprintId) {
+        initialBlueprintId?.let { PromotionExamEngine.parsePromotionBlueprint(it) }
+    }
     var selectedBlueprintId by remember { mutableStateOf(initialBlueprintId ?: ScholarshipExamBlueprintEngine.blueprints.first().id) }
-    val activeBlueprint: ScholarshipExamBlueprint = remember(selectedBlueprintId) {
-        ScholarshipExamBlueprintEngine.blueprintForId(selectedBlueprintId)
+    val activeBlueprint: ScholarshipExamBlueprint = remember(selectedBlueprintId, promoParsed) {
+        if (promoParsed != null && selectedBlueprintId == initialBlueprintId) {
+            PromotionExamEngine.buildBlueprint(
+                nodeId = promoParsed.first,
+                nodeTitle = nodeTitleResolver(promoParsed.first),
+                targetLevel = promoParsed.second
+            )
+        } else {
+            ScholarshipExamBlueprintEngine.blueprintForId(selectedBlueprintId)
+        }
     }
 
     // Phases: 0 = Blueprint Picker, 1 = Active Timed Exam, 2 = Forensic Report
@@ -128,14 +143,15 @@ fun ScholarshipMockExamDialog(
                 ) {
                     Text(
                         text = when (phase) {
-                            0 -> "Simulasi Ujian Beasiswa"
+                            0 -> if (promoParsed != null) "Ujian Kenaikan Level / Blok" else "Simulasi Ujian Beasiswa"
                             1 -> "Ujian Aktif · ${activeBlueprint.shortBadge}"
-                            else -> "Bedah Forensik Mock"
+                            else -> "Bedah Forensik Ujian"
                         },
                         style = MaterialTheme.typography.titleLarge,
                         color = LockInColors.Ink,
                         modifier = Modifier.weight(1f)
                     )
+                    MathModeTogglePill(symbolMode = symbolMode, onToggle = onToggleSymbolMode)
                     TextButton(onClick = { if (phase == 1) showFinishConfirm = true else onDismiss() }) {
                         Text(if (phase == 1) "Selesai" else "Tutup", color = LockInColors.AccentHi)
                     }
@@ -143,12 +159,20 @@ fun ScholarshipMockExamDialog(
 
                 when (phase) {
                     0 -> {
+                        val availableBlueprints = remember(promoParsed, activeBlueprint) {
+                            if (promoParsed != null) listOf(activeBlueprint) + ScholarshipExamBlueprintEngine.blueprints
+                            else ScholarshipExamBlueprintEngine.blueprints
+                        }
                         Text(
-                            "Soal diacak lintas topik TANPA label blok dan TANPA Hint, berbatas waktu sesuai silabus ujian resmi. Hasil langsung mengkalibrasi BKT, DNA Error, dan status Kualifikasi Beasiswa.",
+                            if (promoParsed != null) {
+                                "Syarat wajib naik tingkatan/blok: selesaikan ${activeBlueprint.questionCount} soal bervariasi lintas kesulitan tanpa Hint dengan skor minimal ${activeBlueprint.passPercent}%."
+                            } else {
+                                "Soal diacak lintas topik TANPA label blok dan TANPA Hint, berbatas waktu sesuai silabus ujian resmi. Hasil langsung mengkalibrasi BKT, DNA Error, dan status Kualifikasi Beasiswa."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = LockInColors.Muted
                         )
-                        ScholarshipExamBlueprintEngine.blueprints.forEach { bp ->
+                        availableBlueprints.forEach { bp ->
                             val selected = bp.id == selectedBlueprintId
                             BentoTile(
                                 accentGlow = if (selected) LockInColors.Accent else null,
@@ -173,7 +197,7 @@ fun ScholarshipMockExamDialog(
                                         )
                                     }
                                     Text(
-                                        "${bp.questionCount} soal acak · ${bp.durationMinutes} menit · Lulus >=${bp.passPercent}% · Kompetitif >=${bp.competitivePercent}%",
+                                        "${bp.questionCount} soal variasi · ${bp.durationMinutes} menit · Lulus >=${bp.passPercent}% · Kompetitif >=${bp.competitivePercent}%",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = LockInColors.AccentHi
                                     )
@@ -183,7 +207,12 @@ fun ScholarshipMockExamDialog(
                         }
                         LiquidGlassPrimaryButton(
                             onClick = {
-                                questions = ScholarshipExamBlueprintEngine.generateMockExam(activeBlueprint)
+                                val parsedSel = PromotionExamEngine.parsePromotionBlueprint(activeBlueprint.id)
+                                questions = if (parsedSel != null) {
+                                    PromotionExamEngine.generatePromotionQuestions(parsedSel.first, parsedSel.second)
+                                } else {
+                                    ScholarshipExamBlueprintEngine.generateMockExam(activeBlueprint)
+                                }
                                 answers.clear()
                                 perQuestionSec.clear()
                                 currentIndex = 0
@@ -194,7 +223,7 @@ fun ScholarshipMockExamDialog(
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Mulai Simulasi ${activeBlueprint.shortBadge} (${activeBlueprint.durationMinutes} mnt)", color = LockInColors.OnAccent, fontWeight = FontWeight.Bold)
+                            Text("Mulai ${activeBlueprint.shortBadge} (${activeBlueprint.questionCount} soal · ${activeBlueprint.durationMinutes} mnt)", color = LockInColors.OnAccent, fontWeight = FontWeight.Bold)
                         }
                     }
 
@@ -235,8 +264,9 @@ fun ScholarshipMockExamDialog(
                                             color = LockInColors.Subtle
                                         )
                                     }
-                                    Text(
-                                        item.problem.question,
+                                    MathRichText(
+                                        text = item.problem.question,
+                                        symbolMode = symbolMode,
                                         style = MaterialTheme.typography.bodyLarge,
                                         color = LockInColors.Ink
                                     )
@@ -304,6 +334,7 @@ fun ScholarshipMockExamDialog(
                                         )
                                     }
                                     Text(rep.verdictLabel, style = MaterialTheme.typography.bodySmall, color = LockInColors.Ink)
+                                    Text("Sebaran Kesulitan: ${PromotionExamEngine.buildDifficultySummary(rep)}", style = MaterialTheme.typography.labelMedium, color = LockInColors.AccentHi)
                                     Text("Tempo: ${rep.pacingNote}", style = MaterialTheme.typography.bodySmall, color = LockInColors.Muted)
                                     if (rep.fatalErrorPatterns.isNotEmpty()) {
                                         Text("Pola Error Dominan: ${rep.fatalErrorPatterns.joinToString()}", style = MaterialTheme.typography.labelMedium, color = LockInColors.Urgent)
@@ -349,7 +380,21 @@ fun ScholarshipMockExamDialog(
                                         color = LockInColors.Ink
                                     )
                                     if (!rec.evaluation.isCorrect) {
-                                        Text(rec.evaluation.diagnosticFeedback, style = MaterialTheme.typography.bodySmall, color = LockInColors.Muted)
+                                        MathRichText(
+                                            text = rec.evaluation.diagnosticFeedback,
+                                            symbolMode = symbolMode,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = LockInColors.Muted
+                                        )
+                                        val probObj = questions.firstOrNull { it.index == rec.questionIndex }?.problem
+                                        probObj?.solutionSteps?.take(4)?.forEach { step ->
+                                            MathRichText(
+                                                text = step,
+                                                symbolMode = symbolMode,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = LockInColors.Ink
+                                            )
+                                        }
                                     }
                                 }
                             }

@@ -47,10 +47,13 @@ import com.lockin.app.data.local.PortfolioProjectEntity
 import com.lockin.app.data.local.StudyScheduleBlockEntity
 import com.lockin.app.data.model.LearningResource
 import com.lockin.app.data.model.ProjectMilestone
+import com.lockin.app.domain.BlockSummaryRepository
 import com.lockin.app.domain.MasteryLevel
+import com.lockin.app.domain.UserBlockNote
 import com.lockin.app.ui.FocusNavigationRequest
 import com.lockin.app.ui.MainUiState
 import com.lockin.app.ui.MainViewModel
+import com.lockin.app.ui.components.BlockSummaryDialog
 import com.lockin.app.ui.components.warmSageSwitchColors
 import com.lockin.app.ui.components.CalmBottomSheet
 import com.lockin.app.ui.components.CalmProgressBar
@@ -80,6 +83,7 @@ fun MasteryScreen(
     val context = androidx.compose.ui.platform.LocalContext.current
     var activeTab by rememberSaveable { mutableIntStateOf(0) }
     var inspectedNode by remember { mutableStateOf<MasteryNodeEntity?>(null) }
+    var summaryNode by remember { mutableStateOf<MasteryNodeEntity?>(null) }
     var inspectedProject by remember { mutableStateOf<PortfolioProjectEntity?>(null) }
     var showGitHubSheet by remember { mutableStateOf(false) }
     var showAddProjectDialog by remember { mutableStateOf(false) }
@@ -438,6 +442,42 @@ fun MasteryScreen(
                     }
                 }
                 val isNodeLocked = bkt != null && !bkt.prerequisitesMet
+                // Always provide 1-tap "Rangkuman" First-Principles study handbook + personal notes per block!
+                LiquidGlassButton(
+                    onClick = {
+                        summaryNode = node
+                        inspectedNode = null
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Rangkuman Materi & Catatan Blok", color = LockInColors.AccentHi, fontWeight = FontWeight.Bold)
+                }
+                if (bkt?.readyForPromotionExam == true && !bkt.pendingExamBlueprintId.isNullOrBlank()) {
+                    val tgt = bkt.pendingExamTargetLevel ?: 2
+                    LiquidGlassPrimaryButton(
+                        onClick = {
+                            vm.requestFocusNavigation(
+                                FocusNavigationRequest(
+                                    subTab = 2,
+                                    nodeId = node.id,
+                                    targetTitle = node.title,
+                                    category = node.pillar,
+                                    openMockId = bkt.pendingExamBlueprintId
+                                )
+                            )
+                            inspectedNode = null
+                            onNavigateToFocus()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            if (tgt == 3) "Ujian Kenaikan Blok & Lv 3 (Min ${bkt.pendingExamPassPercent}%)"
+                            else "Ujian Kenaikan Lv $tgt (Min ${bkt.pendingExamPassPercent}%)",
+                            color = LockInColors.OnAccent,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     if (isNodeLocked && !bkt?.missingPrerequisiteId.isNullOrBlank()) {
                         val prereqNode = state.masteryNodes.firstOrNull { it.id == bkt?.missingPrerequisiteId }
@@ -510,6 +550,25 @@ fun MasteryScreen(
                 Spacer(Modifier.height(20.dp))
             }
         }
+    }
+
+    summaryNode?.let { sNode ->
+        val notesMap = remember(state.settings.blockNotesJson) {
+            runCatching {
+                vm.json.decodeFromString<Map<String, List<UserBlockNote>>>(state.settings.blockNotesJson)
+            }.getOrDefault(emptyMap())
+        }
+        val guide = remember(sNode.id) { BlockSummaryRepository.guideFor(sNode.id, sNode.title) }
+        BlockSummaryDialog(
+            guide = guide,
+            userNotes = notesMap[sNode.id].orEmpty(),
+            symbolMode = state.settings.mathSymbolMode,
+            onToggleSymbolMode = { vm.setMathSymbolMode(it) },
+            onSaveNotes = { updatedList ->
+                vm.saveBlockNotesMap(notesMap + (sNode.id to updatedList))
+            },
+            onDismiss = { summaryNode = null }
+        )
     }
 
     // SHEET 2: Project Milestones Detail
