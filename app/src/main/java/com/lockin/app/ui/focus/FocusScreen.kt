@@ -89,6 +89,7 @@ import com.lockin.app.ui.components.OpalFocusOrb
 import com.lockin.app.ui.components.PhosphorIcon
 import com.lockin.app.ui.components.QuietSubTabRow
 import com.lockin.app.ui.components.ScratchpadAnalysisResult
+import com.lockin.app.ui.components.ScholarshipMockExamDialog
 import com.lockin.app.ui.components.SegmentedPillBar
 import com.lockin.app.ui.components.StatusPill
 import com.lockin.app.ui.components.SubjectDotLabel
@@ -222,6 +223,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
     var showSolutionSheet by remember { mutableStateOf(false) }
     var showHintSheet by remember { mutableStateOf(false) }
     var showQuizTopicSheet by remember { mutableStateOf(false) }
+    var activeMockBlueprintId by remember { mutableStateOf<String?>(null) }
     var showWritingResetDialog by remember { mutableStateOf(false) }
     var quizConfidence by remember(quizNonce) { mutableStateOf(LearnerConfidence.CONFIDENT) }
     // Hint counter ALWAYS starts cleanly at 0/3 for every new, reset, or changed problem!
@@ -288,6 +290,10 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
         }
         if (!req.targetTitle.isNullOrBlank()) selectedTargetTitle = req.targetTitle
         if (!req.category.isNullOrBlank()) selectedCategory = req.category
+        if (!req.openMockId.isNullOrBlank()) {
+            selectedTab = 2
+            activeMockBlueprintId = req.openMockId
+        }
         vm.clearFocusNavigation()
     }
 
@@ -851,12 +857,22 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            QuietChip(
-                                label = "Topik: $selectedTopicLabel",
-                                active = quizNodeId != "ADAPTIVE",
-                                hasDisclosure = true,
-                                onClick = { showQuizTopicSheet = true }
-                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                QuietChip(
+                                    label = "Topik: $selectedTopicLabel",
+                                    active = quizNodeId != "ADAPTIVE",
+                                    hasDisclosure = true,
+                                    onClick = { showQuizTopicSheet = true }
+                                )
+                                QuietChip(
+                                    label = "Mock Ujian",
+                                    active = false,
+                                    onClick = { activeMockBlueprintId = "mock_debrecen_cs" }
+                                )
+                            }
                             Text("${elapsedQuizSec} dtk", style = MaterialTheme.typography.labelMedium, color = LockInColors.Subtle)
                         }
 
@@ -1449,6 +1465,70 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                     StatusPill("Band ~${audit.estimatedBand} · ${audit.overallScore}/100")
                 }
                 Text(audit.summaryAdvice, style = MaterialTheme.typography.bodyMedium, color = LockInColors.Muted)
+                audit.ieltsBands?.let { b ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            "FC ${b.fluencyCoherence}",
+                            "LR ${b.lexicalResource}",
+                            "GRA ${b.grammaticalRange}",
+                            "PR ${b.pronunciationDelivery}"
+                        ).forEach { tag ->
+                            StatusPill(text = tag, fg = LockInColors.AccentHi, bg = LockInColors.SurfaceAlt)
+                        }
+                    }
+                }
+                if (audit.crossModalFindings.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(LockInColors.UrgentBg)
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text("Cross-Check Audio vs Transkrip", style = MaterialTheme.typography.labelMedium, color = LockInColors.Urgent, fontWeight = FontWeight.SemiBold)
+                        audit.crossModalFindings.forEach { finding ->
+                            Text("• $finding", style = MaterialTheme.typography.bodySmall, color = LockInColors.Ink)
+                        }
+                    }
+                }
+                if (audit.oralMathStepChecks.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(LockInColors.Bg)
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text("Rantai 5 Langkah Oral Defense (Debrecen/POSTECH)", style = MaterialTheme.typography.labelMedium, color = LockInColors.AccentHi, fontWeight = FontWeight.SemiBold)
+                        audit.oralMathStepChecks.forEach { st ->
+                            Text(
+                                "${if (st.detected) "✓" else "○"} ${st.stepName}: ${st.evidence}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (st.detected) LockInColors.Good else LockInColors.Ink
+                            )
+                        }
+                    }
+                }
+                if (audit.spokenGrammarIssues.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(LockInColors.AmberBg)
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text("Bedah Grammar & Diksi Lisan", style = MaterialTheme.typography.labelMedium, color = LockInColors.Amber, fontWeight = FontWeight.SemiBold)
+                        audit.spokenGrammarIssues.forEach { gi ->
+                            Text("• $gi", style = MaterialTheme.typography.bodySmall, color = LockInColors.Ink)
+                        }
+                    }
+                }
                 if (audit.microInefficiencies.isNotEmpty()) {
                     Column(
                         modifier = Modifier
@@ -1824,6 +1904,18 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                             )
                         }
                         Text(ev.diagnosticFeedback, style = MaterialTheme.typography.bodySmall, color = LockInColors.Ink)
+                        if (ev.crossCheckAlerts.isNotEmpty()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Peringatan Cross-Check & Pola Kronis:",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = LockInColors.Urgent,
+                                fontWeight = FontWeight.Bold
+                            )
+                            ev.crossCheckAlerts.forEach { alert ->
+                                Text("! $alert", style = MaterialTheme.typography.bodySmall, color = LockInColors.Ink)
+                            }
+                        }
                         if (ev.processInefficiencies.isNotEmpty()) {
                             Spacer(Modifier.height(4.dp))
                             Text(
@@ -1834,6 +1926,18 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                             )
                             ev.processInefficiencies.forEach { pNote ->
                                 Text("• $pNote", style = MaterialTheme.typography.bodySmall, color = LockInColors.Ink)
+                            }
+                        }
+                        if (ev.autopsyAngles.isNotEmpty()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Bedah 5 Sudut Jawaban:",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = LockInColors.AccentHi,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            ev.autopsyAngles.forEach { angle ->
+                                Text(angle, style = MaterialTheme.typography.bodySmall, color = LockInColors.Muted)
                             }
                         }
                         if (ev.nextTargetPrescription.isNotBlank()) {
@@ -2007,6 +2111,99 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                     }
                 }
 
+                if (ev.promptChecklist.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(LockInColors.Bg)
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text("Checklist Rubrik Resmi (${activeWritingPrompt.track})", style = MaterialTheme.typography.labelMedium, color = LockInColors.AccentHi, fontWeight = FontWeight.SemiBold)
+                        ev.promptChecklist.forEach { item ->
+                            Text(
+                                "${if (item.passed) "✓" else "○"} ${item.label} · ${item.detail}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (item.passed) LockInColors.Good else LockInColors.Ink
+                            )
+                        }
+                    }
+                }
+                if (ev.weakWordReplacements.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(LockInColors.AmberBg)
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text("Upgrade Diksi Akademik (Band 7.5+)", style = MaterialTheme.typography.labelMedium, color = LockInColors.Amber, fontWeight = FontWeight.SemiBold)
+                        ev.weakWordReplacements.forEach { up ->
+                            Text("-> $up", style = MaterialTheme.typography.bodySmall, color = LockInColors.Ink)
+                        }
+                    }
+                }
+                if (ev.sentenceAudits.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(LockInColors.Bg)
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("Bedah Kalimat per Kalimat (S1-S${ev.sentenceAudits.size})", style = MaterialTheme.typography.labelMedium, color = LockInColors.Ink, fontWeight = FontWeight.Bold)
+                        ev.sentenceAudits.take(12).forEach { sa ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        when (sa.qualityTag) {
+                                            "PERBAIKI" -> LockInColors.UrgentBg
+                                            "POLES" -> LockInColors.AmberBg
+                                            else -> LockInColors.GoodBg
+                                        }
+                                    )
+                                    .padding(9.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        "S${sa.index} · ${sa.clauseType} · ${sa.role} (${sa.wordCount} kata)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = LockInColors.Ink,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        sa.qualityTag,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = when (sa.qualityTag) {
+                                            "PERBAIKI" -> LockInColors.Urgent
+                                            "POLES" -> LockInColors.Amber
+                                            else -> LockInColors.Good
+                                        },
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Text("\"${sa.text}\"", style = MaterialTheme.typography.bodySmall, color = LockInColors.Ink)
+                                sa.issues.forEach { iss ->
+                                    Text("! $iss", style = MaterialTheme.typography.labelSmall, color = LockInColors.Urgent)
+                                }
+                                if (sa.upgradeHint.isNotBlank()) {
+                                    Text("Saran: ${sa.upgradeHint}", style = MaterialTheme.typography.labelSmall, color = LockInColors.Muted)
+                                }
+                            }
+                        }
+                    }
+                }
                 if (ev.microInefficiencies.isNotEmpty()) {
                     Column(
                         modifier = Modifier
@@ -2104,6 +2301,14 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                 Spacer(Modifier.height(20.dp))
             }
         }
+    }
+
+    if (activeMockBlueprintId != null) {
+        ScholarshipMockExamDialog(
+            initialBlueprintId = activeMockBlueprintId,
+            onDismiss = { activeMockBlueprintId = null },
+            onReportFinished = { report -> vm.submitMockExamReport(report) }
+        )
     }
 
     if (showWritingResetDialog) {

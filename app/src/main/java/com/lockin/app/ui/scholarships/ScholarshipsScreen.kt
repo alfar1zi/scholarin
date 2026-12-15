@@ -59,7 +59,9 @@ import com.lockin.app.R
 import com.lockin.app.data.local.ScholarshipDocumentEntity
 import com.lockin.app.data.model.ScholarshipStage
 import com.lockin.app.domain.EvaluatedScholarship
+import com.lockin.app.domain.ScholarshipQualificationAudit
 import com.lockin.app.domain.WibTimeConverter
+import com.lockin.app.ui.FocusNavigationRequest
 import com.lockin.app.ui.MainUiState
 import com.lockin.app.ui.MainViewModel
 import com.lockin.app.ui.components.BentoTile
@@ -154,7 +156,11 @@ private fun UniversityCrestBadge(scholarshipId: String) {
 }
 
 @Composable
-fun ScholarshipsScreen(state: MainUiState, vm: MainViewModel) {
+fun ScholarshipsScreen(
+    state: MainUiState,
+    vm: MainViewModel,
+    onNavigateToFocus: () -> Unit = {}
+) {
     var selectedScholarshipId by rememberSaveable { mutableStateOf<String?>(null) }
     var activeTab by rememberSaveable { mutableIntStateOf(0) }
     var showFeedDialog by remember { mutableStateOf(false) }
@@ -169,10 +175,16 @@ fun ScholarshipsScreen(state: MainUiState, vm: MainViewModel) {
 
     val selectedEval = state.evaluatedScholarships.firstOrNull { it.scholarship.id == selectedScholarshipId }
     if (selectedEval != null) {
+        val qualAudit = state.recursiveProfile.scholarshipAudits.firstOrNull { it.scholarshipId == selectedEval.scholarship.id }
         ScholarshipDetailView(
             evaluated = selectedEval,
+            qualificationAudit = qualAudit,
             docs = state.documents.filter { it.scholarshipId == null || it.scholarshipId == selectedEval.scholarship.id },
             vm = vm,
+            onLaunchMock = { mockId ->
+                vm.requestFocusNavigation(FocusNavigationRequest(subTab = 2, openMockId = mockId))
+                onNavigateToFocus()
+            },
             onBack = { selectedScholarshipId = null }
         )
         return
@@ -636,8 +648,10 @@ private fun UploadAchievementDialog(vm: MainViewModel, onDismiss: () -> Unit) {
 @Composable
 private fun ScholarshipDetailView(
     evaluated: EvaluatedScholarship,
+    qualificationAudit: ScholarshipQualificationAudit?,
     docs: List<ScholarshipDocumentEntity>,
     vm: MainViewModel,
+    onLaunchMock: (String) -> Unit,
     onBack: () -> Unit
 ) {
     val scholarship = evaluated.scholarship
@@ -689,6 +703,44 @@ private fun ScholarshipDetailView(
                     Text("Biaya: ${scholarship.feeText}", style = MaterialTheme.typography.bodyMedium, color = LockInColors.Ink)
                     Text(evaluated.dynamicGateMessage, style = MaterialTheme.typography.bodyMedium, color = if (evaluated.isEligibleNow) LockInColors.Good else LockInColors.AccentHi)
                     Text(scholarship.fitSummary, style = MaterialTheme.typography.bodyMedium, color = LockInColors.Muted)
+                }
+            }
+        }
+
+        if (qualificationAudit != null) {
+            item {
+                val isReady = qualificationAudit.verdict in setOf("KOMPETITIF", "SIAP_SELEKSI")
+                val isBorder = qualificationAudit.verdict == "PERBATASAN_RISIKO"
+                BentoTile(accentGlow = if (isReady) LockInColors.Good else if (isBorder) LockInColors.Amber else LockInColors.Urgent) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Audit Kualifikasi Nyata", style = MaterialTheme.typography.titleMedium, color = LockInColors.Ink)
+                            StatusPill(
+                                text = "${qualificationAudit.verdictBadge} · ${qualificationAudit.qualificationScore}%",
+                                fg = if (isReady) LockInColors.Good else if (isBorder) LockInColors.Amber else LockInColors.Urgent,
+                                bg = if (isReady) LockInColors.GoodBg else if (isBorder) LockInColors.AmberBg else LockInColors.UrgentBg
+                            )
+                        }
+                        Text("Silabus: ${qualificationAudit.syllabusCoverageSummary}", style = MaterialTheme.typography.bodySmall, color = LockInColors.Ink)
+                        Text("Mock Ujian: ${qualificationAudit.mockExamSummary}", style = MaterialTheme.typography.bodySmall, color = LockInColors.Ink)
+                        Text("Inggris: ${qualificationAudit.englishSummary} · Oral: ${qualificationAudit.oralInterviewSummary}", style = MaterialTheme.typography.bodySmall, color = LockInColors.Muted)
+                        if (qualificationAudit.blockers.isNotEmpty()) {
+                            qualificationAudit.blockers.take(3).forEach { blk ->
+                                Text("! $blk", style = MaterialTheme.typography.labelSmall, color = LockInColors.Urgent)
+                            }
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        LiquidGlassButton(
+                            onClick = { onLaunchMock(qualificationAudit.recommendedMockId) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Uji Simulasi Mock Resmi untuk Beasiswa Ini", color = LockInColors.AccentHi, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                 }
             }
         }

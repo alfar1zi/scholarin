@@ -17,9 +17,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         OralDrillRecordingEntity::class,
         PracticeAttemptEntity::class,
         BlockedAppRuleEntity::class,
-        BlockedAttemptLogEntity::class
+        BlockedAttemptLogEntity::class,
+        MockExamSessionEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -33,9 +34,10 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun oralRecordingDao(): OralRecordingDao
     abstract fun practiceAttemptDao(): PracticeAttemptDao
     abstract fun blockerDao(): BlockerDao
+    abstract fun mockExamDao(): MockExamDao
 
     companion object {
-        const val SCHEMA_VERSION = 4
+        const val SCHEMA_VERSION = 5
 
         private fun hasColumn(db: SupportSQLiteDatabase, table: String, column: String): Boolean {
             db.query("PRAGMA table_info($table)").use { cursor ->
@@ -89,7 +91,31 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
-        // Explicit non-destructive Room migrations preserving all BKT/recording/schedule data across updates
-        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `mock_exam_sessions` (
+                        `id` TEXT NOT NULL,
+                        `blueprintId` TEXT NOT NULL,
+                        `scholarshipId` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `totalQuestions` INTEGER NOT NULL,
+                        `correctCount` INTEGER NOT NULL,
+                        `scorePercent` INTEGER NOT NULL,
+                        `durationSeconds` INTEGER NOT NULL,
+                        `verdict` TEXT NOT NULL,
+                        `fatalErrorsSummary` TEXT NOT NULL DEFAULT '',
+                        `topicBreakdownJson` TEXT NOT NULL DEFAULT '',
+                        `createdAtEpoch` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        // Explicit non-destructive Room migrations preserving all BKT/recording/schedule/mock data across updates
+        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
     }
 }

@@ -196,3 +196,20 @@ data class BlockedAttemptLogEntity(
     val reason: String,
     val bypassed: Boolean = false
 )
+
+@Serializable
+@Entity(tableName = "mock_exam_sessions")
+data class MockExamSessionEntity(
+    @PrimaryKey val id: String,
+    val blueprintId: String,
+    val scholarshipId: String,
+    val title: String,
+    val totalQuestions: Int,
+    val correctCount: Int,
+    val scorePercent: Int,
+    val durationSeconds: Int,
+    val verdict: String,
+    val fatalErrorsSummary: String = "",
+    val topicBreakdownJson: String = "",
+    val createdAtEpoch: Long
+)

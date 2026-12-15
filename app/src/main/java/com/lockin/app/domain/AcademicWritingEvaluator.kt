@@ -25,6 +25,23 @@ data class WritingSubSkillDiagnosis(
     val howToFix: String       // Concrete rewrite / before -> after coaching
 )
 
+data class SentenceForensicAudit(
+    val index: Int,
+    val text: String,
+    val wordCount: Int,
+    val clauseType: String,     // "FRAGMENT", "SIMPLE", "COMPOUND", "COMPLEX", "COMPOUND_COMPLEX", "RUN_ON"
+    val role: String,           // "THESIS_OVERVIEW", "EVIDENCE_DATA", "CONCESSION", "CAUSE_EFFECT", "CONCLUSION", "SUPPORTING"
+    val qualityTag: String,     // "KUAT", "POLES", "PERBAIKI"
+    val issues: List<String> = emptyList(),
+    val upgradeHint: String = ""
+)
+
+data class PromptChecklistItem(
+    val label: String,
+    val passed: Boolean,
+    val detail: String
+)
+
 data class AcademicWritingEvaluation(
     val wordCount: Int,
     val sentenceCount: Int,
@@ -48,7 +65,10 @@ data class AcademicWritingEvaluation(
     val revisionActions: List<String>,
     val passedTarget: Boolean,
     val microInefficiencies: List<String> = emptyList(),
-    val targetBandRoadmap: List<String> = emptyList()
+    val targetBandRoadmap: List<String> = emptyList(),
+    val sentenceAudits: List<SentenceForensicAudit> = emptyList(),
+    val promptChecklist: List<PromptChecklistItem> = emptyList(),
+    val weakWordReplacements: List<String> = emptyList()
 )
 
 /**
@@ -346,6 +366,48 @@ object AcademicWritingEvaluator {
                 "After graduation, my long-term objective is to..."
             ),
             modelOpening = "My undergraduate study plan is structured to bridge rigorous mathematical fundamentals with hands-on autonomous systems research. During the first two years, I will focus on linear algebra, multivariable calculus, differential equations, and embedded systems programming."
+        ),
+        WritingPrompt(
+            id = "wr_gks_korean_bridge",
+            track = "RESEARCH",
+            label = "GKS-U Study Plan · Korean Year & Lab Bridge",
+            prompt = "Write a concise two-paragraph GKS-U plan explaining how you will achieve TOPIK Level 4-5 during the mandatory 1-year Korean language program while maintaining your Calculus/Physics readiness for English-medium STEM courses at POSTECH or UNIST.",
+            targetWords = 175,
+            starterWords = 95,
+            topicKeywords = listOf("korean", "topik", "language", "year", "calculus", "physics", "postech", "unist", "study", "schedule"),
+            structureSlots = listOf(
+                "1. Strategi 1 Tahun Bahasa Korea: Rutinitas harian, target TOPIK, dan integrasi budaya lokal.",
+                "2. Menjaga Tajamnya STEM: Bagaimana kamu merawat latihan Kalkulus/Fisika & riset sambil belajar bahasa Korea."
+            ),
+            phraseBank = listOf(
+                "To maximize the mandatory one-year Korean language program, I will...",
+                "Simultaneously, to prevent technical skill decay before entering university lectures...",
+                "By allocating dedicated weekly intervals to mathematical review...",
+                "This dual-track strategy ensures a smooth transition into..."
+            ),
+            modelOpening = "To maximize the mandatory one-year Korean language program, I plan to combine daily intensive classroom immersion with structured academic vocabulary building aimed at TOPIK Level 4 or higher. Simultaneously, I will maintain weekly calculus and physics problem-solving sessions so my STEM readiness remains sharp for university lectures."
+        ),
+        WritingPrompt(
+            id = "wr_ielts2_3",
+            track = "IELTS_TASK2",
+            label = "IELTS Task 2 · AI Safety vs Speed",
+            prompt = "Some engineers argue that strict safety regulations slow down the progress of artificial intelligence and autonomous vehicles, while others contend that regulation is essential before public deployment. Discuss both views and give your own opinion.",
+            targetWords = 250,
+            starterWords = 110,
+            topicKeywords = listOf("safety", "regulation", "artificial", "intelligence", "autonomous", "vehicle", "innovation", "deployment", "risk", "public"),
+            structureSlots = listOf(
+                "1. Intro: Paraphrase dilema kecepatan inovasi vs regulasi keselamatan + posisi jelas.",
+                "2. Body 1 (Sisi Inovasi): Mengapa aturan terlalu kaku memperlambat iterasi riset & biaya pengujian.",
+                "3. Body 2 (Sisi Keselamatan): Mengapa verifikasi formal & standar ketat mencegah kegagalan fatal di jalan raya.",
+                "4. Conclusion: Usulkan regulasi berbasis risiko (sandbox pengujian bertahap)."
+            ),
+            phraseBank = listOf(
+                "Critics of stringent oversight argue that excessive compliance...",
+                "Conversely, safety researchers emphasize that deploying unverified...",
+                "A pragmatic middle ground involves staged testing frameworks...",
+                "Ultimately, sustainable technological adoption depends on..."
+            ),
+            modelOpening = "The rapid expansion of autonomous vehicles and AI-driven systems has intensified debate over how strictly these technologies should be regulated prior to public release. Although overly rigid rules can delay prototyping, I argue that staged safety verification is indispensable for earning public trust."
         )
     )
 
@@ -789,6 +851,19 @@ object AcademicWritingEvaluator {
             }
         }
 
+        val sentenceAudits = dissectSentences(rawSentences, prompt)
+        val promptChecklist = buildPromptChecklist(
+            prompt = prompt,
+            trimmed = trimmed,
+            paragraphs = paragraphs,
+            rawSentences = rawSentences,
+            hasNumericOrConcreteExample = hasNumericOrConcreteExample,
+            hasThesisOrSummary = hasThesisOrSummary,
+            contrastHitsCount = usedContrast.size,
+            awlHitsCount = awlHits.size
+        )
+        val weakWordReplacements = detectWeakAcademicLexis(lower)
+
         return AcademicWritingEvaluation(
             wordCount = wordCount,
             sentenceCount = sentenceCount,
@@ -812,8 +887,203 @@ object AcademicWritingEvaluator {
             revisionActions = actions,
             passedTarget = passed,
             microInefficiencies = microIneffs,
-            targetBandRoadmap = roadmap
+            targetBandRoadmap = roadmap,
+            sentenceAudits = sentenceAudits,
+            promptChecklist = promptChecklist,
+            weakWordReplacements = weakWordReplacements
         )
+    }
+
+    private val indonesianTransferTraps = listOf(
+        Regex("\\b(informations|equipments|researches|evidences|advices|softwares|hardwares|knowledges)\\b") to
+            "Kata benda uncountable tidak memakai '-s' (pakai bentuk tunggal: information/equipment/research/evidence/software).",
+        Regex("\\bdiscuss\\s+about\\b") to "'discuss about' -> langsung 'discuss [topic]' (tanpa 'about').",
+        Regex("\\bexplain\\s+about\\b") to "'explain about' -> langsung 'explain [concept]' (tanpa 'about').",
+        Regex("\\bconsist\\s+from\\b") to "'consist from' -> gunakan 'consist of'.",
+        Regex("\\bdepend\\s+to\\b") to "'depend to' -> gunakan 'depend on'.",
+        Regex("\\bin\\s+the\\s+other\\s+hand\\b") to "'in the other hand' -> gunakan 'on the other hand'.",
+        Regex("\\baccording\\s+to\\s+my\\s+opinion\\b") to "'according to my opinion' -> gunakan 'in my opinion' atau 'I argue that'.",
+        Regex("\\bmore\\s+(better|easier|faster|higher|lower|stronger|weaker)\\b") to "Komparatif ganda ('more better/easier') -> cukup 'better/easier' atau 'significantly better'.",
+        Regex("\\bwill\\s+can\\b") to "'will can' tidak gramatikal -> gunakan 'will be able to'."
+    )
+
+    private val weakAcademicUpgrades = listOf(
+        "very good" to "very good -> effective / robust / substantial",
+        "very bad" to "very bad -> detrimental / severe / inadequate",
+        "very big" to "very big -> substantial / considerable / major",
+        "very important" to "very important -> crucial / essential / pivotal",
+        "a lot of" to "a lot of -> numerous / a substantial number of",
+        "many things" to "many things -> multiple factors / diverse components",
+        "get" to "get -> obtain / achieve / acquire",
+        "make" to "make -> generate / produce / establish",
+        "stuff" to "stuff -> components / elements / materials"
+    )
+
+    private fun detectWeakAcademicLexis(lower: String): List<String> {
+        return weakAcademicUpgrades.mapNotNull { (weak, upgrade) ->
+            if (containsPhrase(lower, weak)) upgrade else null
+        }.take(6)
+    }
+
+    private fun dissectSentences(
+        rawSentences: List<String>,
+        prompt: WritingPrompt
+    ): List<SentenceForensicAudit> {
+        val coordRegex = Regex(",\\s*(?:and|but|so|yet|or)\\b")
+        return rawSentences.mapIndexed { idx, sent ->
+            val sl = sent.lowercase().trim()
+            val words = Regex("[a-zA-Z0-9']+").findAll(sl).map { it.value }.toList()
+            val wc = words.size
+            val hasSub = words.any { it in subordinateMarkers }
+            val hasCoord = coordRegex.containsMatchIn(sl)
+            val hasSemi = sent.contains(";")
+            val startsSub = sl.startsWith("because ") || sl.startsWith("although ") || sl.startsWith("whereas ") || sl.startsWith("while ")
+            val isFrag = wc < 5 || (startsSub && !sent.contains(",") && wc < 13)
+            val isRunOn = wc >= 32 && !hasSub && !hasSemi
+            val clauseType = when {
+                isFrag -> "FRAGMENT"
+                isRunOn -> "RUN_ON"
+                hasSub && (hasCoord || hasSemi) -> "COMPOUND_COMPLEX"
+                hasSub -> "COMPLEX"
+                hasCoord || hasSemi -> "COMPOUND"
+                else -> "SIMPLE"
+            }
+            val role = when {
+                idx == 0 || thesisConclusionMarkers.any { containsPhrase(sl, it) } ->
+                    if (idx == rawSentences.lastIndex && rawSentences.size >= 3) "CONCLUSION" else "THESIS_OVERVIEW"
+                Regex("\\d").containsMatchIn(sent) || exampleLinks.any { containsPhrase(sl, it) } -> "EVIDENCE_DATA"
+                contrastLinks.any { containsPhrase(sl, it) } -> "CONCESSION"
+                causeLinks.any { containsPhrase(sl, it) } -> "CAUSE_EFFECT"
+                idx == rawSentences.lastIndex && rawSentences.size >= 3 -> "CONCLUSION"
+                else -> "SUPPORTING"
+            }
+
+            val issues = mutableListOf<String>()
+            val firstAlpha = sent.firstOrNull { it.isLetter() }
+            if (firstAlpha != null && firstAlpha.isLowerCase()) {
+                issues.add("Diawali huruf kecil ('${sent.take(18)}...').")
+            }
+            issues.addAll(detectGrammarIssues(listOf(sent), sl))
+            indonesianTransferTraps.forEach { (rgx, msg) ->
+                if (rgx.containsMatchIn(sl)) issues.add(msg)
+            }
+            informalPatterns.forEach { (pat, tip) ->
+                if (containsPhrase(sl, pat)) issues.add(tip)
+            }
+            absoluteOverclaims.firstOrNull { containsPhrase(sl, it) }?.let { claim ->
+                issues.add("Klaim absolut '$claim' -> lembutkan dengan hedging ('generally', 'tends to', 'likely').")
+            }
+            if (isFrag) issues.add("Fragmen kalimat ($wc kata) belum lengkap; sambungkan dengan klausa utama.")
+            if (isRunOn) issues.add("Terlalu panjang & datar ($wc kata) tanpa subordinasi/titik koma -> rawan run-on.")
+            val weakHit = weakAcademicUpgrades.firstOrNull { (w, _) -> containsPhrase(sl, w) }
+            if (weakHit != null) issues.add("Diksi lemah: ${weakHit.second}.")
+
+            val distinctIssues = issues.distinct().take(4)
+            val qualityTag = when {
+                distinctIssues.size >= 2 || isFrag || isRunOn -> "PERBAIKI"
+                distinctIssues.isNotEmpty() || (clauseType == "SIMPLE" && wc < 11) -> "POLES"
+                else -> "KUAT"
+            }
+            val upgradeHint = when {
+                distinctIssues.isNotEmpty() -> distinctIssues.first()
+                clauseType == "SIMPLE" && wc < 11 ->
+                    "Kalimat tunggal pendek ($wc kata). Gabungkan dengan sebab/kontras ('..., which enables...' atau 'Although..., ...') untuk Band 7.0+."
+                clauseType == "SIMPLE" ->
+                    "Tata bahasa bersih; pertimbangkan variasi klausa kompleks pada kalimat sekitar agar ritme akademik naik."
+                else -> "Struktur $clauseType ($role) solid dan tepat sasaran untuk ${prompt.track}."
+            }
+            SentenceForensicAudit(
+                index = idx + 1,
+                text = sent,
+                wordCount = wc,
+                clauseType = clauseType,
+                role = role,
+                qualityTag = qualityTag,
+                issues = distinctIssues,
+                upgradeHint = upgradeHint
+            )
+        }
+    }
+
+    private fun buildPromptChecklist(
+        prompt: WritingPrompt,
+        trimmed: String,
+        paragraphs: List<String>,
+        rawSentences: List<String>,
+        hasNumericOrConcreteExample: Boolean,
+        hasThesisOrSummary: Boolean,
+        contrastHitsCount: Int,
+        awlHitsCount: Int
+    ): List<PromptChecklistItem> {
+        val lower = trimmed.lowercase()
+        return when (prompt.track) {
+            "IELTS_TASK1" -> listOf(
+                PromptChecklistItem(
+                    label = "Overview Utama (Wajib Band 7+)",
+                    passed = containsPhrase(lower, "overall") || containsPhrase(lower, "in summary") || containsPhrase(lower, "generally"),
+                    detail = "Ringkas tren paling mencolok tanpa detail angka terlebih dulu."
+                ),
+                PromptChecklistItem(
+                    label = "Angka Pembanding Spesifik",
+                    passed = hasNumericOrConcreteExample,
+                    detail = "Cantumkan nilai awal, puncak/akhir, dan selisih dari data."
+                ),
+                PromptChecklistItem(
+                    label = "Bahasa Kontras / Tren Data",
+                    passed = contrastHitsCount >= 1 || Regex("\\b(rose|increased|declined|dropped|remained|stable|compared|whereas|contrast)\\b").containsMatchIn(lower),
+                    detail = "Gunakan verba tren presisi ('rose sharply', 'remained stable', 'in stark contrast')."
+                ),
+                PromptChecklistItem(
+                    label = "Objektif Tanpa Opini Pribadi",
+                    passed = !containsPhrase(lower, "i think") && !containsPhrase(lower, "i believe") && !containsPhrase(lower, "in my opinion"),
+                    detail = "Task 1 melaporkan data secara faktual tanpa 'I think/believe'."
+                )
+            )
+            "IELTS_TASK2" -> listOf(
+                PromptChecklistItem(
+                    label = "Posisi / Thesis Jelas",
+                    passed = hasThesisOrSummary,
+                    detail = "Nyatakan posisi argumenmu secara eksplisit di pembuka/penutup."
+                ),
+                PromptChecklistItem(
+                    label = "Minimal 3 Paragraf Terpisah",
+                    passed = paragraphs.size >= 3,
+                    detail = "Intro -> Body 1 -> Body 2 -> Conclusion agar koheren."
+                ),
+                PromptChecklistItem(
+                    label = "Bukti Konkret / Contoh",
+                    passed = hasNumericOrConcreteExample,
+                    detail = "Dukung klaim dengan contoh nyata atau metrik kuantitatif."
+                ),
+                PromptChecklistItem(
+                    label = "Kontras / Counter-Argument",
+                    passed = contrastHitsCount >= 1,
+                    detail = "Akui sudut pandang lawan ('Although...', 'However...') sebelum membantah."
+                )
+            )
+            else -> listOf(
+                PromptChecklistItem(
+                    label = "Masalah Teknis & Tujuan Jelas",
+                    passed = hasThesisOrSummary && rawSentences.size >= 3,
+                    detail = "Buka langsung dengan problem rekayasa/riset nyata, bukan klise umum."
+                ),
+                PromptChecklistItem(
+                    label = "Bukti Kuantitatif / Proyek Nyata",
+                    passed = hasNumericOrConcreteExample,
+                    detail = "Sebutkan metrik, metode (Kalman/PID/C++), atau hasil uji spesifik."
+                ),
+                PromptChecklistItem(
+                    label = "Register Akademik & Istilah STEM",
+                    passed = awlHitsCount >= 4,
+                    detail = "Gunakan kosakata riset presisi (target >=4 istilah AWL/STEM)."
+                ),
+                PromptChecklistItem(
+                    label = "Koneksi ke Kurikulum / Lab Tujuan",
+                    passed = Regex("\\b(curriculum|laboratory|lab|research|postech|unist|debrecen|undergraduate|coursework|topik|graduate)\\b").containsMatchIn(lower),
+                    detail = "Tautkan latar belakangmu langsung ke target kampus/lab/rencana pasca-lulus."
+                )
+            )
+        }
     }
 
     private fun splitSentencesSafely(text: String): List<String> {
@@ -899,7 +1169,13 @@ object AcademicWritingEvaluator {
         if (frag != null) {
             issues.add("Fragmen klausa ('${frag.take(36)}...') belum punya klausa utama setelah koma")
         }
-        return issues.take(4)
+        // Indonesian-to-English academic transfer errors (uncountable plurals, preposition calques, double comparatives)
+        indonesianTransferTraps.forEach { (rgx, msg) ->
+            if (rgx.containsMatchIn(lower)) {
+                issues.add(msg)
+            }
+        }
+        return issues.distinct().take(6)
     }
 
     private fun containsPhrase(lowerText: String, phrase: String): Boolean {

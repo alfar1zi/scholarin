@@ -15,10 +15,21 @@ data class ScratchpadTelemetry(
     val candidateAnswer: String? = null
 )
 
+data class LineDerivationAudit(
+    val lineNumber: Int,
+    val rawText: String,
+    val status: String,     // "VALID_EQ", "ALGEBRA_STEP", "FIRST_ERROR", "FINAL_MATCH", "FINAL_MISMATCH"
+    val diagnosis: String
+)
+
 data class StepAuditResult(
     val summary: String,
     val issues: List<String> = emptyList(),
-    val verifiedEquations: Int = 0
+    val verifiedEquations: Int = 0,
+    val lineAudits: List<LineDerivationAudit> = emptyList(),
+    val firstErrorLine: Int? = null,
+    val candidateAnswer: String? = null,
+    val canvasVsTypedCrossCheck: String? = null
 )
 
 /**
@@ -198,7 +209,8 @@ object ScratchpadAnalyzer {
     fun auditDerivationLines(
         lines: List<String>,
         expectedAnswer: String? = null,
-        solutionSteps: List<String> = emptyList()
+        solutionSteps: List<String> = emptyList(),
+        typedUserAnswer: String? = null
     ): StepAuditResult {
         val cleaned = normalizeMathOcr(lines)
         if (cleaned.isEmpty()) {
@@ -208,9 +220,36 @@ object ScratchpadAnalyzer {
         }
 
         val issues = mutableListOf<String>()
+        val lineAudits = mutableListOf<LineDerivationAudit>()
         var verifiedEq = 0
+        var firstErrorLine: Int? = null
+        var prevLinearSolvedX: Double? = null
+
+        // Helper to solve simple 1-variable linear lines "ax + b = c" or "ax = c" for consecutive-step continuity check
+        fun solveSimpleLinearX(line: String): Double? {
+            if (!line.contains("=") || Regex("[<>!]\\s*=").containsMatchIn(line)) return null
+            val parts = line.split("=")
+            if (parts.size != 2) return null
+            val lhs = parts[0].replace(" ", "")
+            val rhsVal = AnswerEvaluator.parseMathNumber(parts[1].trim()) ?: return null
+            val mAxB = Regex("^([+-]?\\d*(?:\\.\\d+)?)\\*?x([+-]\\d+(?:\\.\\d+)?)?$", RegexOption.IGNORE_CASE).matchEntire(lhs)
+                ?: return null
+            val aStr = mAxB.groupValues[1]
+            val a = when (aStr) {
+                "", "+" -> 1.0
+                "-" -> -1.0
+                else -> aStr.toDoubleOrNull() ?: return null
+            }
+            if (abs(a) < 1e-9) return null
+            val b = mAxB.groupValues[2].takeIf { it.isNotBlank() }?.toDoubleOrNull() ?: 0.0
+            return (rhsVal - b) / a
+        }
 
         cleaned.forEachIndexed { idx, line ->
+            val lineNo = idx + 1
+            var lineStatus = "ALGEBRA_STEP"
+            var lineDiag = "Langkah aljabar/simbolik terbaca."
+
             // Skip inequalities (<=, >=, !=) so "f(x) <= 0" is never mistakenly split as an equation on '='
             val hasStandaloneEq = line.contains("=") && !Regex("[<>!]\\s*=").containsMatchIn(line)
             if (hasStandaloneEq) {
@@ -218,7 +257,6 @@ object ScratchpadAnalyzer {
                 for (i in 0 until parts.lastIndex) {
                     val leftRaw = parts[i]
                     val rightRaw = parts[i + 1]
-                    // Only verify purely numeric expressions (no free algebraic variables like x, y, t)
                     val hasFreeVarLeft = Regex("[a-zA-Z]").containsMatchIn(
                         leftRaw.replace(Regex("(?i)\\b(sqrt|sin|cos|tan|log|ln|pi)\\b"), "")
                     )
@@ -231,14 +269,39 @@ object ScratchpadAnalyzer {
                         if (lv != null && rv != null) {
                             val tol = maxOf(0.02, abs(lv) * 0.015)
                             if (abs(lv - rv) > tol) {
-                                issues.add("Baris ${idx + 1} ('$line'): ruas kiri (${formatShort(lv)}) tidak sama dengan ruas kanan (${formatShort(rv)}).")
+                                val msg = "Baris $lineNo ('$line'): ruas kiri (${formatShort(lv)}) tidak sama dengan ruas kanan (${formatShort(rv)})."
+                                issues.add(msg)
+                                lineStatus = "FIRST_ERROR"
+                                lineDiag = msg
+                                if (firstErrorLine == null) firstErrorLine = lineNo
                             } else {
                                 verifiedEq++
+                                lineStatus = "VALID_EQ"
+                                lineDiag = "Persamaan numerik konsisten (${formatShort(lv)} = ${formatShort(rv)})."
                             }
                         }
                     }
                 }
+
+                // Check consecutive linear-step equivalence (catches sign flip on move-term: 2x+6=10 -> 2x=16!)
+                val curX = solveSimpleLinearX(line)
+                if (curX != null && prevLinearSolvedX != null && lineStatus != "FIRST_ERROR") {
+                    val tol = maxOf(0.02, abs(prevLinearSolvedX!!) * 0.015)
+                    if (abs(curX - prevLinearSolvedX!!) > tol) {
+                        val msg = "Baris $lineNo ('$line'): solusi berubah dari x=${formatShort(prevLinearSolvedX!!)} menjadi x=${formatShort(curX)}! Cek perpindahan ruas/tanda atau pembagian koefisien."
+                        issues.add(msg)
+                        lineStatus = "FIRST_ERROR"
+                        lineDiag = msg
+                        if (firstErrorLine == null) firstErrorLine = lineNo
+                    } else {
+                        verifiedEq++
+                        lineStatus = "VALID_EQ"
+                        lineDiag = "Langkah ekuivalen dengan baris sebelumnya (x = ${formatShort(curX)})."
+                    }
+                }
+                if (curX != null) prevLinearSolvedX = curX
             }
+            lineAudits.add(LineDerivationAudit(lineNo, line, lineStatus, lineDiag))
         }
 
         val candidate = extractCandidateAnswer(cleaned)
@@ -246,18 +309,48 @@ object ScratchpadAnalyzer {
         val expNum = expectedAnswer?.let { AnswerEvaluator.parseMathNumber(it) }
         if (candNum != null && expNum != null) {
             val tol = maxOf(0.02, abs(expNum) * 0.015)
+            val lastIdx = lineAudits.lastIndex
             when {
                 abs(candNum - expNum) <= tol -> {
-                    // Matches target cleanly
+                    if (lastIdx >= 0 && lineAudits[lastIdx].status != "FIRST_ERROR") {
+                        lineAudits[lastIdx] = lineAudits[lastIdx].copy(
+                            status = "FINAL_MATCH",
+                            diagnosis = "Hasil akhir coretan ($candidate) cocok dengan target."
+                        )
+                    }
                 }
                 abs(candNum + expNum) <= tol && abs(expNum) > 0.001 -> {
-                    issues.add("Tanda minus terbalik di baris akhir (terbaca $candidate). Cek ulang perpindahan ruas atau perkalian negatif.")
+                    val msg = "Tanda minus terbalik di baris akhir (terbaca $candidate). Cek ulang perpindahan ruas atau perkalian negatif."
+                    issues.add(msg)
+                    if (lastIdx >= 0) {
+                        lineAudits[lastIdx] = lineAudits[lastIdx].copy(status = "FINAL_MISMATCH", diagnosis = msg)
+                        if (firstErrorLine == null) firstErrorLine = lastIdx + 1
+                    }
                 }
                 else -> {
-                    issues.add("Nilai akhir coretan ($candidate) belum cocok dengan target. Periksa kembali substitusi pada baris terakhir.")
+                    val msg = "Nilai akhir coretan ($candidate) belum cocok dengan target. Periksa kembali substitusi pada baris terakhir."
+                    issues.add(msg)
+                    if (lastIdx >= 0) {
+                        lineAudits[lastIdx] = lineAudits[lastIdx].copy(status = "FINAL_MISMATCH", diagnosis = msg)
+                        if (firstErrorLine == null) firstErrorLine = lastIdx + 1
+                    }
                 }
             }
         }
+
+        // Cross-check Canvas final value against Typed Answer (catches copy-paste/transcription slips!)
+        val typedNum = typedUserAnswer?.takeIf { it.isNotBlank() }?.let { AnswerEvaluator.parseMathNumber(it) }
+        val crossCheck = if (candNum != null && typedNum != null) {
+            val tol = maxOf(0.02, abs(candNum) * 0.015)
+            if (abs(candNum - typedNum) > tol) {
+                if (expNum != null && abs(candNum - expNum) <= maxOf(0.02, abs(expNum) * 0.015)) {
+                    "SLIP SALIN CANVAS: Coretanmu sudah BENAR ($candidate), tetapi kamu mengetik '$typedUserAnswer'! Biasakan cocokkan baris akhir sebelum submit."
+                } else {
+                    "KETIDAKCOCOKAN CANVAS vs JAWABAN: Baris akhir coretan ($candidate) berbeda dari jawaban diketik ('$typedUserAnswer')."
+                }
+            } else null
+        } else null
+        if (crossCheck != null) issues.add(0, crossCheck)
 
         if (cleaned.size < 2 && solutionSteps.size >= 3) {
             issues.add("Baru terbaca ${cleaned.size} baris; tulis langkah perantara di baris terpisah agar sumber error mudah dilacak.")
@@ -265,11 +358,19 @@ object ScratchpadAnalyzer {
 
         val summary = when {
             issues.isNotEmpty() -> issues.first()
-            verifiedEq > 0 -> "$verifiedEq persamaan numerik di coretan konsisten & rapi."
+            verifiedEq > 0 -> "$verifiedEq langkah/persamaan di coretan konsisten & terverifikasi."
             candidate != null -> "Terbaca ${cleaned.size} baris langkah dengan kandidat hasil $candidate."
             else -> "Terbaca ${cleaned.size} baris catatan. Tulis tanda '=' pada hasil akhir agar nilai terbaca otomatis."
         }
-        return StepAuditResult(summary = summary, issues = issues, verifiedEquations = verifiedEq)
+        return StepAuditResult(
+            summary = summary,
+            issues = issues,
+            verifiedEquations = verifiedEq,
+            lineAudits = lineAudits,
+            firstErrorLine = firstErrorLine,
+            candidateAnswer = candidate,
+            canvasVsTypedCrossCheck = crossCheck
+        )
     }
 
     private fun formatShort(v: Double): String {

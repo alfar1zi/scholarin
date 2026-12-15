@@ -11,6 +11,19 @@ data class SpeakingSubSkillDiagnosis(
     val howToFix: String
 )
 
+data class OralMathStepCheck(
+    val stepName: String,
+    val detected: Boolean,
+    val evidence: String
+)
+
+data class IeltsSpeakingBands(
+    val fluencyCoherence: Double,
+    val lexicalResource: Double,
+    val grammaticalRange: Double,
+    val pronunciationDelivery: Double
+)
+
 data class SpeakingFullAudit(
     val overallScore: Int,
     val estimatedBand: Double,
@@ -23,7 +36,11 @@ data class SpeakingFullAudit(
     val primaryWeaknessTag: String,
     val summaryAdvice: String,
     val microInefficiencies: List<String> = emptyList(),
-    val targetBandRoadmap: List<String> = emptyList()
+    val targetBandRoadmap: List<String> = emptyList(),
+    val ieltsBands: IeltsSpeakingBands? = null,
+    val oralMathStepChecks: List<OralMathStepCheck> = emptyList(),
+    val spokenGrammarIssues: List<String> = emptyList(),
+    val crossModalFindings: List<String> = emptyList()
 )
 
 /**
@@ -365,6 +382,101 @@ object SpeakingEvaluationEngine {
             ?: microIneffs.firstOrNull()?.let { "Sudah solid (~Band $band), tetapi masih bisa dipoles: $it" }
             ?: "Performa Speaking sangat kuat (~Band $band). Tantang dirimu menjawab tanpa membuka panduan."
 
+        // Spoken grammar & discourse dissection on transcript (catches Indonesian-English calques, chaining, and tense/SVA slips)
+        val spokenGrammarIssues = if (txWordCount > 0) buildList {
+            if (Regex("\\band\\s+then\\b.*\\band\\s+then\\b").containsMatchIn(lowerTx)) {
+                add("Pengulangan 'and then ... and then' -> ganti dengan transisi akademik ('Next,', 'Subsequently,', 'Therefore,').")
+            }
+            if (Regex("\\b(discuss|explain)\\s+about\\b").containsMatchIn(lowerTx)) {
+                add("Kalque 'discuss/explain about' -> langsung 'discuss/explain [topik]' tanpa 'about'.")
+            }
+            if (Regex("\\b(more\\s+better|more\\s+easier|will\\s+can)\\b").containsMatchIn(lowerTx)) {
+                add("Kesalahan struktur lisan ('more better / will can') -> pakai 'better' atau 'will be able to'.")
+            }
+            if (Regex("\\b(informations|equipments|researches|evidences)\\b").containsMatchIn(lowerTx)) {
+                add("Kata uncountable diberi '-s' -> ucapkan bentuk tunggal ('information / research / equipment').")
+            }
+            if (Regex("\\b(robots|sensors|systems|numbers|values|solutions)\\s+is\\b").containsMatchIn(lowerTx)) {
+                add("Subject-verb lisan: subjek jamak memakai 'are', bukan 'is'.")
+            }
+            if (Regex("\\b(it|this|the\\s+answer|the\\s+result|the\\s+value)\\s+are\\b").containsMatchIn(lowerTx)) {
+                add("Subject-verb lisan: subjek tunggal memakai 'is', bukan 'are'.")
+            }
+            val complexSpokenCount = Regex("\\b(because|although|whereas|which|since|if|while|therefore)\\b").findAll(lowerTx).count()
+            if (txWordCount >= 24 && complexSpokenCount == 0) {
+                add("Ucapan masih didominasi kalimat tunggal pendek -> sisipkan 1 klausa sebab/kontras ('because...', 'although...').")
+            }
+        }.distinct().take(5) else emptyList()
+
+        // 5-Link Oral Math Defense Chain audit (Debrecen / POSTECH webcam oral defense rubric)
+        val oralMathStepChecks = if (expectedNumericAnswer != null || solutionSteps.isNotEmpty()) {
+            val hasGiven = txWordCount > 0 && Regex("\\b(given|known|we have|start with|problem|equation|function|mass|velocity|matrix|domain|let)\\b").containsMatchIn(lowerTx)
+            val hasFormula = txWordCount > 0 && Regex("\\b(formula|rule|theorem|identity|law|derivative|integral|quadratic|discriminant|vieta|pythagorean|sine|cosine|conservation|ohm|kirchhoff|factor|substitute|apply|divide|multiply|differentiate)\\b").containsMatchIn(lowerTx)
+            val hasStep = txWordCount > 0 && (Regex("\\b(substitut|simplif|cancel|step|first|next|then|get|becomes|gives|equals|so we)\\b").containsMatchIn(lowerTx) && Regex("\\d").containsMatchIn(AnswerEvaluator.spokenMathToSymbolic(cleanTx)))
+            val hasCheck = txWordCount > 0 && Regex("\\b(check|verify|confirm|unit|positive|negative|domain|valid|reasonable|meter|second|joule|radian|degree|therefore|conclude)\\b").containsMatchIn(lowerTx)
+            listOf(
+                OralMathStepCheck("1. Data Diketahui / Syarat", hasGiven, if (hasGiven) "Menyebutkan premis/nilai awal soal." else "Belum membuka dengan data/syarat yang diketahui ('Given that...')."),
+                OralMathStepCheck("2. Rumus / Teorema Inti", hasFormula, if (hasFormula) "Menyebutkan metode/teorema secara eksplisit." else "Belum menamai aturan/rumus yang dipakai (mis. 'By the chain rule / quadratic formula...')."),
+                OralMathStepCheck("3. Langkah Substitusi", hasStep, if (hasStep) "Menunjukkan proses hitung perantara." else "Langsung melompat tanpa menjelaskan substitusi langkah perantara."),
+                OralMathStepCheck("4. Hasil Akhir Cocok", oralMathAnswerChecked && oralMathAnswerMatched, if (!oralMathAnswerChecked) "Aktifkan ASR/transkrip agar angka hasil akhir bisa diverifikasi." else if (oralMathAnswerMatched) "Nilai akhir di penutup sesuai target." else "Angka hasil akhir belum cocok atau belum disebut di bagian kesimpulan."),
+                OralMathStepCheck("5. Cek Satuan / Tanda / Verifikasi", hasCheck, if (hasCheck) "Menutup dengan verifikasi hasil/satuan." else "Tambahkan 1 kalimat cek akhir ('Checking the sign/units, therefore the answer is...').")
+            )
+        } else emptyList()
+
+        // Cross-Modal Contradiction Detection (Acoustic DSP vs Spoken Transcript Content)
+        val crossModalFindings = buildList {
+            if (txWordCount > 0) {
+                val soundsConfident = dsp.speechRateSps >= 2.3f && dsp.pausesOver5Sec == 0 && dsp.signalQuality == "BAIK"
+                val contentWeak = (oralMathAnswerChecked && !oralMathAnswerMatched) || (promptKeywords.isNotEmpty() && matchedKeywords.isEmpty())
+                if (soundsConfident && contentWeak) {
+                    add("CROSS-CHECK (Ilusi Lancar): Suara terdengar cepat & lantang, tetapi isi/hasil belum cocok dengan soal. Pewawancara Debrecen/POSTECH akan langsung meminta bukti langkah.")
+                }
+                val contentStrong = (!oralMathAnswerChecked || oralMathAnswerMatched) && foundTransitions.size >= 2 && (promptKeywords.isEmpty() || matchedKeywords.isNotEmpty())
+                val deliveryWeak = dsp.signalQuality == "PELAN" || dsp.speechRateSps < 1.9f || dsp.fillerStretchCount >= 2 || dsp.pausesOver5Sec >= 1
+                if (contentStrong && deliveryWeak) {
+                    add("CROSS-CHECK (Hambatan Percaya Diri): Konsep dan struktur di transkrip sudah bagus, tetapi pengiriman suara masih pelan/terjeda. Latih proyeksi suara tanpa menghafal kata.")
+                }
+                if (spokenGrammarIssues.size >= 2 && soundsConfident) {
+                    add("CROSS-CHECK (Lancar tapi Grammar Meleset): Tempo bicara bagus, namun ditemukan ${spokenGrammarIssues.size} pola grammar lisan yang menahan skor IELTS di bawah Band 7.0.")
+                }
+            }
+            if (durationSeconds in 6..13 && !isTooShort) {
+                add("CROSS-CHECK (Durasi Rentan Follow-Up): Durasi ${durationSeconds}d terlalu pendek untuk wawancara beasiswa; targetkan 25-60 detik dengan contoh/verifikasi.")
+            }
+        }
+
+        // Official IELTS Speaking 4-Criterion Sub-Bands (rounded to nearest 0.5)
+        fun toHalfBand(raw: Double): Double {
+            val capped = if (isTooShort) raw.coerceIn(4.0, 4.5) else raw.coerceIn(4.0, 8.5)
+            return (capped * 2.0).roundToInt() / 2.0
+        }
+        val fcScore = listOf(
+            if (dsp.pausesOver5Sec == 0) 7.5 else 5.0,
+            if (dsp.fillerStretchCount == 0 && totalTxFillers <= 1) 7.5 else if (totalFillersAndStumbles <= 3) 6.0 else 4.5,
+            if (dsp.structureScore >= 74) 7.5 else if (dsp.structureScore >= 58) 6.5 else 5.0,
+            if (foundTransitions.size >= 2) 7.5 else if (txWordCount == 0) 6.5 else 5.5
+        ).average()
+        val lrScore = if (txWordCount == 0) band else {
+            val uniqueRatio = txWords.distinct().size.toDouble() / txWordCount.coerceAtLeast(1)
+            val kwBonus = (matchedKeywords.size * 0.45).coerceAtMost(1.8)
+            4.5 + (uniqueRatio * 2.5) + kwBonus - (totalTxFillers * 0.25)
+        }
+        val graScore = if (txWordCount == 0) band else {
+            val complexHits = Regex("\\b(because|although|whereas|which|since|if|while|therefore)\\b").findAll(lowerTx).count()
+            6.0 + (complexHits * 0.45).coerceAtMost(1.8) - (spokenGrammarIssues.size * 0.55)
+        }
+        val prScore = listOf(
+            if (dsp.signalQuality == "BAIK") 7.5 else 5.5,
+            if (dsp.pitchVarianceHz in 15.0..45.0) 7.5 else if (dsp.pitchVarianceHz >= 11.5) 6.5 else 5.0,
+            if (dsp.speechRateSps in 2.2f..4.2f) 7.5 else 5.5
+        ).average()
+        val ieltsBands = IeltsSpeakingBands(
+            fluencyCoherence = toHalfBand(fcScore),
+            lexicalResource = toHalfBand(lrScore),
+            grammaticalRange = toHalfBand(graScore),
+            pronunciationDelivery = toHalfBand(prScore)
+        )
+
         return SpeakingFullAudit(
             overallScore = overall,
             estimatedBand = band,
@@ -377,7 +489,11 @@ object SpeakingEvaluationEngine {
             primaryWeaknessTag = primaryWeak?.code ?: "SPK_SOLID",
             summaryAdvice = advice,
             microInefficiencies = microIneffs,
-            targetBandRoadmap = roadmap
+            targetBandRoadmap = roadmap,
+            ieltsBands = ieltsBands,
+            oralMathStepChecks = oralMathStepChecks,
+            spokenGrammarIssues = spokenGrammarIssues,
+            crossModalFindings = crossModalFindings
         )
     }
 }

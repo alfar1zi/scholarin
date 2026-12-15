@@ -249,3 +249,21 @@ interface BlockerDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun logAttempt(log: BlockedAttemptLogEntity)
 }
+
+@Dao
+interface MockExamDao {
+    @Query("SELECT * FROM mock_exam_sessions ORDER BY createdAtEpoch DESC")
+    fun observeAll(): Flow<List<MockExamSessionEntity>>
+
+    @Query("SELECT * FROM mock_exam_sessions ORDER BY createdAtEpoch DESC")
+    suspend fun getAllOnce(): List<MockExamSessionEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(session: MockExamSessionEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(items: List<MockExamSessionEntity>)
+
+    @Query("DELETE FROM mock_exam_sessions")
+    suspend fun deleteAll()
+}

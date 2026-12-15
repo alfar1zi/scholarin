@@ -311,7 +311,7 @@ private fun LockInRoot(
                         )
                         1 -> FocusScreen(state = state, vm = vm)
                         2 -> MasteryScreen(state = state, vm = vm, onNavigateToFocus = { selectedTab = 1 })
-                        3 -> ScholarshipsScreen(state = state, vm = vm)
+                        3 -> ScholarshipsScreen(state = state, vm = vm, onNavigateToFocus = { selectedTab = 1 })
                         4 -> RecapScreen(state = state, vm = vm, onOpenBlocker = { openBlockerDirectly = 1 })
                     }
                 }

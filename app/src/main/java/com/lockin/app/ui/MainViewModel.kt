@@ -11,6 +11,7 @@ import com.lockin.app.data.local.BlockedAppRuleEntity
 import com.lockin.app.data.local.BlockedAttemptLogEntity
 import com.lockin.app.data.local.FocusSessionEntity
 import com.lockin.app.data.local.MasteryNodeEntity
+import com.lockin.app.data.local.MockExamSessionEntity
 import com.lockin.app.data.local.OralDrillRecordingEntity
 import com.lockin.app.data.local.PortfolioProjectEntity
 import com.lockin.app.data.local.PracticeAttemptEntity
@@ -35,9 +36,12 @@ import com.lockin.app.domain.DynamicProfileEvaluator
 import com.lockin.app.domain.EvaluatedScholarship
 import com.lockin.app.domain.LearnerConfidence
 import com.lockin.app.domain.MasteryLevel
+import com.lockin.app.domain.MockExamForensicReport
 import com.lockin.app.domain.NextActionRecommendation
 import com.lockin.app.domain.PracticeProblem
 import com.lockin.app.domain.RecommendationEngine
+import com.lockin.app.domain.RecursiveLearnerEngine
+import com.lockin.app.domain.RecursiveLearnerProfile
 import com.lockin.app.domain.SpeakingEvaluationEngine
 import com.lockin.app.domain.SpeakingFullAudit
 import com.lockin.app.domain.UploadVerificationEngine
@@ -102,6 +106,7 @@ data class FocusNavigationRequest(
     val problemSeed: Long? = null,
     val problemLevel: Int? = null,
     val openCanvas: Boolean = false,
+    val openMockId: String? = null,
     val nonce: Long = System.nanoTime()
 )
 
@@ -139,9 +144,17 @@ data class MainUiState(
     val practiceAttempts: List<PracticeAttemptEntity> = emptyList(),
     val blockerRules: List<BlockedAppRuleEntity> = emptyList(),
     val blockedAttempts: List<BlockedAttemptLogEntity> = emptyList(),
+    val mockExamSessions: List<MockExamSessionEntity> = emptyList(),
     val nextAction: NextActionRecommendation? = null,
     val weaknessReport: WeaknessReport = WeaknessAndAdaptiveEngine.analyze(emptyList(), emptyList(), emptyList()),
     val adaptivePlan: AdaptiveLearningPlan = AdaptiveLearningEngine.computePlan(0L, emptyList(), emptyList(), emptyList()),
+    val recursiveProfile: RecursiveLearnerProfile = RecursiveLearnerEngine.analyze(
+        AdaptiveLearningEngine.computePlan(0L, emptyList(), emptyList(), emptyList()),
+        emptyList(),
+        emptyList(),
+        emptyList(),
+        emptyList()
+    ),
     val recommendedTodaySchedule: List<StudyScheduleBlockEntity> = emptyList(),
     val recommendedTomorrowSchedule: List<StudyScheduleBlockEntity> = emptyList(),
     val installedApps: List<InstalledAppInfo> = emptyList(),
@@ -167,7 +180,8 @@ private data class SecondaryBundle(
     val recordings: List<OralDrillRecordingEntity>,
     val attempts: List<PracticeAttemptEntity>,
     val rules: List<BlockedAppRuleEntity>,
-    val blockedLogs: List<BlockedAttemptLogEntity>
+    val blockedLogs: List<BlockedAttemptLogEntity>,
+    val mockExams: List<MockExamSessionEntity>
 )
 
 class MainViewModel(
@@ -364,6 +378,7 @@ class MainViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             db.practiceAttemptDao().deleteAll()
             db.oralRecordingDao().deleteAll()
+            db.mockExamDao().deleteAll()
             db.masteryDao().resetAllProgress()
             prefs.setDiagnosticCompleted(false)
             ScratchpadDraftStore.clearAll()
@@ -435,7 +450,8 @@ class MainViewModel(
         db.oralRecordingDao().observeAll(),
         db.practiceAttemptDao().observeAll(),
         db.blockerDao().observeRules(),
-        db.blockerDao().observeAttempts()
+        db.blockerDao().observeAttempts(),
+        db.mockExamDao().observeAll()
     ) { arr ->
         @Suppress("UNCHECKED_CAST")
         SecondaryBundle(
@@ -445,7 +461,8 @@ class MainViewModel(
             recordings = arr[3] as List<OralDrillRecordingEntity>,
             attempts = arr[4] as List<PracticeAttemptEntity>,
             rules = arr[5] as List<BlockedAppRuleEntity>,
-            blockedLogs = arr[6] as List<BlockedAttemptLogEntity>
+            blockedLogs = arr[6] as List<BlockedAttemptLogEntity>,
+            mockExams = arr[7] as List<MockExamSessionEntity>
         )
     }
 
@@ -493,21 +510,29 @@ class MainViewModel(
             adaptivePlan = adaptivePlan,
             diagnosticCompleted = true
         )
+        val evaluatedSch = DynamicProfileEvaluator.evaluateAll(
+            nowEpoch = now,
+            scholarships = core.scholarships,
+            documents = core.documents,
+            achievements = core.achievements,
+            masteryNodes = core.mastery,
+            settings = core.settings,
+            adaptiveReadinessPercent = adaptivePlan.overallReadinessPercent
+        )
+        val recursiveProfile = RecursiveLearnerEngine.analyze(
+            plan = adaptivePlan,
+            evaluatedScholarships = evaluatedSch,
+            practiceAttempts = sec.attempts,
+            oralRecordings = sec.recordings,
+            mockExamSessions = sec.mockExams
+        )
         MainUiState(
             settings = core.settings,
             timer = core.timer,
             oralMeter = core.oralMeter,
             dynamicProfile = DynamicProfileEvaluator.buildProfile(core.documents, core.achievements, core.settings),
             scholarships = core.scholarships,
-            evaluatedScholarships = DynamicProfileEvaluator.evaluateAll(
-                nowEpoch = now,
-                scholarships = core.scholarships,
-                documents = core.documents,
-                achievements = core.achievements,
-                masteryNodes = core.mastery,
-                settings = core.settings,
-                adaptiveReadinessPercent = adaptivePlan.overallReadinessPercent
-            ),
+            evaluatedScholarships = evaluatedSch,
             documents = core.documents,
             achievements = core.achievements,
             masteryNodes = core.mastery,
@@ -519,6 +544,7 @@ class MainViewModel(
             practiceAttempts = sec.attempts,
             blockerRules = sec.rules,
             blockedAttempts = sec.blockedLogs,
+            mockExamSessions = sec.mockExams,
             nextAction = RecommendationEngine.recommendNextAction(
                 nowEpoch = now,
                 scholarships = core.scholarships,
@@ -531,6 +557,7 @@ class MainViewModel(
             ),
             weaknessReport = weakness,
             adaptivePlan = adaptivePlan,
+            recursiveProfile = recursiveProfile,
             recommendedTodaySchedule = recommendedToday,
             recommendedTomorrowSchedule = recommendedTomorrow,
             installedApps = apps,
@@ -1030,15 +1057,22 @@ class MainViewModel(
         durationSeconds: Int = 30,
         canvasAnalysis: ScratchpadAnalysisResult? = null,
         confidence: LearnerConfidence = LearnerConfidence.CONFIDENT,
-        hintsUsed: Int = 0
+        hintsUsed: Int = 0,
+        workingNotes: String = ""
     ): Boolean {
+        val snapshotState = uiState.value
         val eval = AnswerEvaluator.evaluate(
             problem = problem,
             userAnswer = userAnswer,
             durationSeconds = durationSeconds,
             canvasErases = canvasAnalysis?.erasesCount ?: 0,
             confidence = confidence,
-            hintsUsed = hintsUsed
+            hintsUsed = hintsUsed,
+            canvasCandidateAnswer = canvasAnalysis?.candidateAnswer,
+            canvasStepsCount = canvasAnalysis?.detectedStepsCount ?: 0,
+            workingNotes = workingNotes,
+            historicalErrorCounts = snapshotState.recursiveProfile.historicalErrorCounts,
+            problemLevel = problem.level
         )
         _lastPracticeEval.value = eval
         _lastLevelUpEvent.value = null
@@ -1050,7 +1084,6 @@ class MainViewModel(
             canvasAnalysis?.workflowFeedback?.takeIf { it.isNotBlank() } ?: eval.diagnosticFeedback
         }
 
-        val snapshotState = uiState.value
         val prevPlan = snapshotState.adaptivePlan
         val prevSkill = prevPlan.skillStates.firstOrNull { it.nodeId == problem.nodeId }
         val prevUnlockedBlocks = prevPlan.skillStates.filter { it.prerequisitesMet }.map { it.nodeId }.toSet()
@@ -1141,6 +1174,51 @@ class MainViewModel(
             eval.diagnosticFeedback
         }
         return correct
+    }
+
+    fun submitMockExamReport(report: MockExamForensicReport) {
+        val now = System.currentTimeMillis()
+        val breakdownText = report.topicBreakdown.entries.joinToString(" | ") { (nid, pair) ->
+            "$nid:${pair.first}/${pair.second}"
+        }
+        val sessionEntity = MockExamSessionEntity(
+            id = "mock_${UUID.randomUUID().toString().take(8)}",
+            blueprintId = report.blueprint.id,
+            scholarshipId = report.blueprint.scholarshipId,
+            title = report.blueprint.title,
+            totalQuestions = report.totalQuestions,
+            correctCount = report.correctCount,
+            scorePercent = report.scorePercent,
+            durationSeconds = report.totalDurationSeconds,
+            verdict = report.verdict,
+            fatalErrorsSummary = report.fatalErrorPatterns.joinToString(", "),
+            topicBreakdownJson = breakdownText,
+            createdAtEpoch = now
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            db.mockExamDao().insert(sessionEntity)
+            // Feed every single Mock Exam answer back into BKT + Error DNA so the recursive system learns from timed pressure!
+            val mockAttempts = report.records.mapIndexed { idx, rec ->
+                PracticeAttemptEntity(
+                    id = "mockatt_${sessionEntity.id}_$idx",
+                    nodeId = rec.nodeId,
+                    topicLabel = "[MOCK ${report.blueprint.shortBadge}] ${rec.topicLabel}",
+                    difficulty = MasteryLevel.fromLevel(rec.targetLevel).code,
+                    isCorrect = rec.evaluation.isCorrect,
+                    durationSeconds = rec.durationSeconds.coerceAtLeast(1),
+                    errorTag = rec.evaluation.errorTag,
+                    recognizedWorkflowNote = "MOCK:${report.blueprint.id} | QUAD:${rec.evaluation.confidenceQuad}",
+                    coachingTip = rec.evaluation.diagnosticFeedback,
+                    createdAtEpoch = now + idx
+                )
+            }
+            db.practiceAttemptDao().upsertAll(mockAttempts)
+            report.records.filter { it.evaluation.isCorrect }.groupBy { it.nodeId }.forEach { (nid, list) ->
+                db.masteryDao().addProblems(nid, list.size)
+            }
+            ScholarinWidgetUpdater.refreshAll(context)
+        }
+        statusMsgFlow.value = "Mock ${report.blueprint.shortBadge} tersimpan: ${report.scorePercent}% (${report.verdict.replace('_', ' ')})"
     }
 
     fun submitAcademicWriting(

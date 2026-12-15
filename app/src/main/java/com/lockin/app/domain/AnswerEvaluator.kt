@@ -19,7 +19,9 @@ data class AnswerEvaluation(
     val diagnosticFeedback: String,
     val confidenceQuad: String = "",
     val processInefficiencies: List<String> = emptyList(),
-    val nextTargetPrescription: String = ""
+    val nextTargetPrescription: String = "",
+    val crossCheckAlerts: List<String> = emptyList(),
+    val autopsyAngles: List<String> = emptyList()
 )
 
 /**
@@ -32,6 +34,103 @@ data class AnswerEvaluation(
 object AnswerEvaluator {
 
     fun evaluate(
+        problem: PracticeProblem,
+        userAnswer: String,
+        durationSeconds: Int,
+        canvasErases: Int = 0,
+        confidence: LearnerConfidence = LearnerConfidence.CONFIDENT,
+        hintsUsed: Int = 0,
+        canvasCandidateAnswer: String? = null,
+        canvasStepsCount: Int = 0,
+        workingNotes: String = "",
+        historicalErrorCounts: Map<String, Int> = emptyMap(),
+        problemLevel: Int = 1
+    ): AnswerEvaluation {
+        val base = evaluateCore(problem, userAnswer, durationSeconds, canvasErases, confidence, hintsUsed)
+        return enrichWithCrossCheckAutopsy(
+            base = base,
+            problem = problem,
+            userAnswer = userAnswer,
+            durationSeconds = durationSeconds,
+            canvasErases = canvasErases,
+            confidence = confidence,
+            hintsUsed = hintsUsed,
+            canvasCandidateAnswer = canvasCandidateAnswer,
+            canvasStepsCount = canvasStepsCount,
+            workingNotes = workingNotes,
+            historicalErrorCounts = historicalErrorCounts,
+            problemLevel = problemLevel
+        )
+    }
+
+    private fun enrichWithCrossCheckAutopsy(
+        base: AnswerEvaluation,
+        problem: PracticeProblem,
+        userAnswer: String,
+        durationSeconds: Int,
+        canvasErases: Int,
+        confidence: LearnerConfidence,
+        hintsUsed: Int,
+        canvasCandidateAnswer: String?,
+        canvasStepsCount: Int,
+        workingNotes: String,
+        historicalErrorCounts: Map<String, Int>,
+        problemLevel: Int
+    ): AnswerEvaluation {
+        val alerts = mutableListOf<String>()
+        val extraIneffs = mutableListOf<String>()
+        val expected = problem.expectedNumericAnswer
+        val candNum = canvasCandidateAnswer?.let { parseMathNumber(it) }
+
+        // 1. Cross-Check Canvas final line vs typed answer
+        if (candNum != null && expected != null) {
+            val tol = maxOf(0.02, abs(expected) * 0.015)
+            val canvasRight = abs(candNum - expected) <= tol
+            if (!base.isCorrect && canvasRight) {
+                alerts.add("SLIP SALIN CANVAS: Coretan akhirmu ($canvasCandidateAnswer) sebenarnya sudah BENAR, tetapi jawaban yang diketik ('$userAnswer') meleset! Selalu verifikasi ulang angka sebelum submit.")
+            } else if (base.parsedValue != null && abs(candNum - base.parsedValue) > tol) {
+                alerts.add("DIVERGENSI PROSES: Hasil Canvas ($canvasCandidateAnswer) tidak cocok dengan jawaban yang diketik ('$userAnswer').")
+            }
+        }
+
+        // 2. Process integrity check on Lv 3-4 (anti-guess / anti-skip-derivation)
+        val hasWorking = canvasStepsCount >= 2 || workingNotes.trim().length >= 12
+        if (base.isCorrect && problemLevel >= 3 && durationSeconds < 10 && !hasWorking) {
+            extraIneffs.add("Selesai <10d di Lv $problemLevel tanpa jejak coretan/langkah: pastikan bukan tebakan dengan menjelaskan logikanya di Speaking Lab.")
+        } else if (!base.isCorrect && problemLevel >= 2 && !hasWorking && confidence != LearnerConfidence.NO_CLUE && confidence != LearnerConfidence.SKIPPED) {
+            extraIneffs.add("Tidak ada coretan/langkah tertulis: tulis rumus baris 1 di Canvas agar sumber salah hitung bisa dilokalisasi.")
+        }
+
+        // 3. Cross-Session Chronic Error DNA check
+        val priorCount = historicalErrorCounts[base.errorTag] ?: 0
+        if (!base.isCorrect && base.errorTag !in setOf("BELUM_PERNAH", "BELUM_TAHU") && priorCount >= 2) {
+            alerts.add("POLA KRONIS TERDETEKSI: Kesalahan '${base.errorTag}' ini sudah terulang ${priorCount + 1}x di riwayatmu (bukan slip kebetulan). Wajib drill khusus anti-${base.errorTag} sebelum naik level!")
+        } else if (base.errorTag == "RAGU_TAPI_BENAR" && priorCount >= 2) {
+            alerts.add("POLA KURANG PEDE BERULANG: Kamu sudah ${priorCount + 1}x menjawab BENAR sambil ragu. Kemampuanmu lebih tinggi dari rasa percaya dirimu!")
+        }
+
+        // 4. 6-Angle Forensic Autopsy Summary
+        val angles = listOf(
+            "1. Ketepatan: ${if (base.isCorrect) "BENAR" else "BELUM TEPAT (${base.errorTag})"}${base.parsedValue?.let { " · terbaca $it" } ?: ""}",
+            "2. Kalibrasi Diri: ${base.confidenceQuad.ifBlank { confidence.label }} (Hint: $hintsUsed · Tempo: ${durationSeconds}d)",
+            "3. Proses & Coretan: ${if (canvasStepsCount > 0) "$canvasStepsCount langkah Canvas ($canvasErases hapus)" else if (workingNotes.isNotBlank()) "Catatan langkah tertulis" else "Tanpa jejak langkah"}",
+            "4. Cross-Check Pola: ${alerts.firstOrNull() ?: "Tidak ada pola kronis/kontradiksi yang menonjol pada percobaan ini."}",
+            "5. Arah Rekursif: ${base.nextTargetPrescription}"
+        )
+
+        val finalErrorTag = if (!base.isCorrect && candNum != null && expected != null &&
+            abs(candNum - expected) <= maxOf(0.02, abs(expected) * 0.015)
+        ) "SLIP_SALIN_CANVAS" else base.errorTag
+
+        return base.copy(
+            errorTag = finalErrorTag,
+            processInefficiencies = (base.processInefficiencies + extraIneffs).distinct(),
+            crossCheckAlerts = alerts,
+            autopsyAngles = angles
+        )
+    }
+
+    private fun evaluateCore(
         problem: PracticeProblem,
         userAnswer: String,
         durationSeconds: Int,

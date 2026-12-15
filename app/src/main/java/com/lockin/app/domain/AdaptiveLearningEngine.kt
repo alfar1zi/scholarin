@@ -36,6 +36,12 @@ enum class MasteryLevel(
     }
 }
 
+data class ProgressionGateCheck(
+    val label: String,
+    val passed: Boolean,
+    val detail: String
+)
+
 data class SkillMasteryState(
     val nodeId: String,
     val title: String,
@@ -60,7 +66,10 @@ data class SkillMasteryState(
     val needsConceptIntro: Boolean = false,
     val confidenceGapDetected: Boolean = false,
     val hasHiddenMisconception: Boolean = false,
-    val hasRealPractice: Boolean = false
+    val hasRealPractice: Boolean = false,
+    val gateChecks: List<ProgressionGateCheck> = emptyList(),
+    val isScholarshipQualified: Boolean = false,
+    val qualificationLabel: String = "BELUM TERUKUR"
 )
 
 data class AdaptiveLearningPlan(
@@ -319,6 +328,76 @@ object AdaptiveLearningEngine {
                     "${MasteryLevel.fromLevel(lvl.unlockedLevel).fullLabel} · Penguasaan kuat ($bktPct%, retensi $retPct%). ${lvl.requirementText}"
             }
 
+            // Multi-gate Scholarship Qualification Audit per skill (prevents premature "ready" claims after 3 easy questions)
+            val realCorrectAttempts = latestNonDiag.filter { it.isCorrect }
+            val independentCorrect = realCorrectAttempts.count { it.errorTag != "BENAR_PAKAI_HINT" }
+            val independentRatio = if (realCorrectAttempts.isEmpty()) 0.0 else independentCorrect.toDouble() / realCorrectAttempts.size
+            val distinctWibDays = latestNonDiag.map {
+                java.time.Instant.ofEpochMilli(it.createdAtEpoch).atZone(WibTimeConverter.WIB_ZONE).toLocalDate()
+            }.distinct().size
+            val timeSpanHours = if (latestNonDiag.size >= 2) {
+                (latestNonDiag.last().createdAtEpoch - latestNonDiag.first().createdAtEpoch) / 3_600_000.0
+            } else 0.0
+            val spacedVerified = distinctWibDays >= 2 || timeSpanHours >= 4.0
+            val hasOralDefense = oralRecordings.any { it.durationSeconds >= 10 && it.selfRating != "TOO_SHORT" && (it.overallScore >= 60 || it.structureScore >= 60) }
+            val hasSubstantiveVolume = if (node.pillar == "MATH" || node.pillar == "PHYSICS") latestNonDiag.size >= 6 else count >= 3
+            val gates = buildList {
+                add(
+                    ProgressionGateCheck(
+                        label = "Penguasaan & Level (Lv >= 3, BKT >= 75%)",
+                        passed = prereqsMet && lvl.unlockedLevel >= 3 && bktPct >= 75 && hasSubstantiveVolume,
+                        detail = "Lv ${if (prereqsMet) lvl.unlockedLevel else 1}/4 · BKT $bktPct% · ${latestNonDiag.size} latihan nyata"
+                    )
+                )
+                if (node.pillar == "MATH" || node.pillar == "PHYSICS") {
+                    add(
+                        ProgressionGateCheck(
+                            label = "Mandiri Tanpa Hint (>= 70% 0-Hint)",
+                            passed = realCorrectAttempts.size >= 4 && independentRatio >= 0.70,
+                            detail = "${(independentRatio * 100).roundToInt()}% benar mandiri ($independentCorrect/${realCorrectAttempts.size})"
+                        )
+                    )
+                    add(
+                        ProgressionGateCheck(
+                            label = "Nol Miskonsepsi Tersembunyi Terbaru",
+                            passed = !hiddenMiscon && !lvl.remedialActive && realCount >= 3,
+                            detail = if (hiddenMiscon) "Masih ada Yakin-tapi-Salah di 3 percobaan terakhir" else "Bebas miskonsepsi aktif"
+                        )
+                    )
+                    add(
+                        ProgressionGateCheck(
+                            label = "Retensi Lintas Waktu (>= 2 hari / >= 4 jam)",
+                            passed = spacedVerified && retPct >= 75,
+                            detail = if (spacedVerified) "Teruji di $distinctWibDays hari berbeda (retensi $retPct%)" else "Baru 1 sesi kilat; wajib lolos ulang di hari/sesi berbeda"
+                        )
+                    )
+                    add(
+                        ProgressionGateCheck(
+                            label = "Transfer Penjelasan Lisan (Oral Defense)",
+                            passed = hasOralDefense,
+                            detail = if (hasOralDefense) "Terverifikasi mampu menjelaskan lisan >=10d" else "Belum ada rekaman Oral STEM >=10d (skor >=60)"
+                        )
+                    )
+                } else {
+                    add(
+                        ProgressionGateCheck(
+                            label = "Konsistensi Lintas Sesi",
+                            passed = count >= 3 && retPct >= 75,
+                            detail = "$count sesi teraudit · retensi $retPct%"
+                        )
+                    )
+                }
+            }
+            val qualifiedNow = gates.isNotEmpty() && gates.all { it.passed }
+            val qualLabel = when {
+                !prereqsMet -> "TERKUNCI PRASYARAT"
+                realCount == 0 -> "BELUM TERUKUR"
+                qualifiedNow -> "TERKUALIFIKASI BEASISWA"
+                gates.count { it.passed } >= gates.size - 1 -> "HAMPIR TERKUALIFIKASI"
+                lvl.unlockedLevel >= 2 -> "DALAM PEMBINAAN (BELUM SIAP UJIAN)"
+                else -> "TAHAP FONDASI"
+            }
+
             SkillMasteryState(
                 nodeId = node.id,
                 title = titleById[node.id] ?: node.title,
@@ -346,7 +425,10 @@ object AdaptiveLearningEngine {
                 needsConceptIntro = needsConceptIntro,
                 confidenceGapDetected = confidenceGap,
                 hasHiddenMisconception = hiddenMiscon,
-                hasRealPractice = realCount > 0
+                hasRealPractice = realCount > 0,
+                gateChecks = gates,
+                isScholarshipQualified = qualifiedNow,
+                qualificationLabel = qualLabel
             )
         }
 
@@ -457,12 +539,21 @@ object AdaptiveLearningEngine {
             val atThisLevel = prefix.filter { MasteryLevel.fromDifficultyCode(it.difficulty).level == lvl }
             val higherOrEqual = prefix.filter { MasteryLevel.fromDifficultyCode(it.difficulty).level >= lvl }
             val targetPool = if (atThisLevel.isNotEmpty()) atThisLevel else higherOrEqual
-            val correctCount = targetPool.count { it.isCorrect }
+            // Anti-hint-cheese gate: for Lv >= 2 promotion (unlocking Lv 3 Tricky / next block / Lv 4 Master),
+            // answers solved with >=2 hints ("BENAR_PAKAI_HINT") do NOT count as independent mastery!
+            fun isIndependentPass(a: PracticeAttemptEntity): Boolean =
+                a.isCorrect && (lvl < 2 || a.errorTag != "BENAR_PAKAI_HINT")
+            val correctCount = targetPool.count { isIndependentPass(it) }
             if (correctCount < minCorrect) return false
             val recent5 = targetPool.takeLast(5)
-            val recentAcc = recent5.count { it.isCorrect }.toDouble() / recent5.size.coerceAtLeast(1)
+            // Block premature promotion if a hidden misconception (Yakin-tapi-Salah) occurred in the last 2 attempts at Lv >= 2
+            val unresolvedMiscon = lvl >= 2 && targetPool.takeLast(2).any {
+                !it.isCorrect && it.recognizedWorkflowNote.contains("QUAD:YAKIN_TAPI_SALAH")
+            }
+            if (unresolvedMiscon) return false
+            val recentAcc = recent5.count { isIndependentPass(it) }.toDouble() / recent5.size.coerceAtLeast(1)
             val last3 = targetPool.takeLast(minCorrect)
-            val cleanStreakPass = last3.size >= minCorrect && last3.all { it.isCorrect }
+            val cleanStreakPass = last3.size >= minCorrect && last3.all { isIndependentPass(it) }
             val avgSec = recent5.map { it.durationSeconds }.average()
             return (recentAcc >= minAcc || cleanStreakPass) && avgSec <= maxAvgSec
         }

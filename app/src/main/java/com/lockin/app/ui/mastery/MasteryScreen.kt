@@ -411,6 +411,30 @@ fun MasteryScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = if (isLocked) LockInColors.Amber else LockInColors.Muted
                         )
+                        if (bkt.gateChecks.isNotEmpty()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(LockInColors.Surface)
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "Audit Kualifikasi Beasiswa: ${bkt.qualificationLabel}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (bkt.isScholarshipQualified) LockInColors.Good else LockInColors.AccentHi,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                bkt.gateChecks.forEach { g ->
+                                    Text(
+                                        text = "${if (g.passed) "✓" else "○"} ${g.label} (${g.detail})",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (g.passed) LockInColors.Good else LockInColors.Muted
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
                 val isNodeLocked = bkt != null && !bkt.prerequisitesMet

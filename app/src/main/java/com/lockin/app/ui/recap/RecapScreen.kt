@@ -92,6 +92,7 @@ fun RecapScreen(
     var showBlockerSettings by rememberSaveable { mutableStateOf(false) }
     var periodIdx by rememberSaveable { mutableIntStateOf(0) }
     var showBktWeaknessSheet by remember { mutableStateOf(false) }
+    var showRecursiveDnaSheet by remember { mutableStateOf(false) }
     var showBackupSheet by remember { mutableStateOf(false) }
     var showUpdateSheet by remember { mutableStateOf(false) }
     var showAiCoachSheet by remember { mutableStateOf(false) }
@@ -300,6 +301,15 @@ fun RecapScreen(
                     )
                     IosGroupDivider(startIndent = 62.dp)
                     IosDisclosureRow(
+                        title = "DNA Kesalahan & Audit Beasiswa",
+                        subtitle = state.recursiveProfile.evolutionLabel,
+                        value = "${state.recursiveProfile.errorDna.count { it.status == "AKTIF_KRONIS" || it.status == "KAMBUH" }} kronis",
+                        valueColor = if (state.recursiveProfile.errorDna.any { it.status == "AKTIF_KRONIS" || it.status == "KAMBUH" }) LockInColors.Urgent else LockInColors.Good,
+                        leadingIconRes = R.drawable.ic_check_circle,
+                        onClick = { showRecursiveDnaSheet = true }
+                    )
+                    IosGroupDivider(startIndent = 62.dp)
+                    IosDisclosureRow(
                         title = "Cadangan & Ekspor JSON",
                         subtitle = if (isSignedIn) "Profil lokal: ${state.settings.googleEmail}" else "Ekspor & pulihkan file JSON portabel",
                         value = if (state.settings.lastBackupEpoch > 0L) "Tersimpan" else "Lokal",
@@ -348,6 +358,140 @@ fun RecapScreen(
                         onClick = { showUpdateSheet = true }
                     )
                 }
+            }
+        }
+    }
+
+    // SHEET 1B: Recursive Error DNA, Cross-Modal Checks & Honest Scholarship Qualification
+    if (showRecursiveDnaSheet) {
+        val rp = state.recursiveProfile
+        CalmBottomSheet(onDismissRequest = { showRecursiveDnaSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("DNA Belajar Rekursif & Kualifikasi", style = MaterialTheme.typography.titleLarge, color = LockInColors.Ink)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(LockInColors.AccentBg)
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(rp.evolutionLabel, style = MaterialTheme.typography.titleSmall, color = LockInColors.AccentHi, fontWeight = FontWeight.Bold)
+                    Text(rp.scaffoldingTightness, style = MaterialTheme.typography.bodySmall, color = LockInColors.Ink)
+                }
+
+                Text("DNA Pola Kesalahan Lintas Bidang", style = MaterialTheme.typography.titleMedium, color = LockInColors.Ink)
+                if (rp.errorDna.isEmpty()) {
+                    Text("Belum ada pola kesalahan berulang tercatat. Selesaikan latihan Soal, Writing, & Speaking agar DNA terbentuk.", style = MaterialTheme.typography.bodySmall, color = LockInColors.Muted)
+                } else {
+                    rp.errorDna.forEach { dna ->
+                        val isAlert = dna.status == "AKTIF_KRONIS" || dna.status == "KAMBUH"
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (isAlert) LockInColors.UrgentBg else if (dna.status == "SEMBUH") LockInColors.GoodBg else LockInColors.SurfaceAlt)
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text(dna.label, style = MaterialTheme.typography.labelLarge, color = LockInColors.Ink, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                StatusPill(
+                                    text = "${dna.status.replace('_', ' ')} · ${dna.totalCount}x",
+                                    fg = if (isAlert) LockInColors.Urgent else if (dna.status == "SEMBUH") LockInColors.Good else LockInColors.AccentHi,
+                                    bg = LockInColors.Surface
+                                )
+                            }
+                            Text("Bidang: ${dna.domainsAffected.joinToString(", ")} · ${dna.rootCause}", style = MaterialTheme.typography.bodySmall, color = LockInColors.Muted)
+                            Text("Penawar: ${dna.counterDrill}", style = MaterialTheme.typography.labelSmall, color = LockInColors.Ink)
+                        }
+                    }
+                }
+
+                Text("Cross-Check Konsistensi Lintas Modalitas", style = MaterialTheme.typography.titleMedium, color = LockInColors.Ink)
+                rp.crossModalChecks.forEach { cm ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                when (cm.status) {
+                                    "KONTRADIKSI" -> LockInColors.UrgentBg
+                                    "PERHATIAN" -> LockInColors.AmberBg
+                                    "KONSISTEN" -> LockInColors.GoodBg
+                                    else -> LockInColors.SurfaceAlt
+                                }
+                            )
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(cm.title, style = MaterialTheme.typography.labelLarge, color = LockInColors.Ink, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            Text(cm.status.replace('_', ' '), style = MaterialTheme.typography.labelSmall, color = LockInColors.AccentHi, fontWeight = FontWeight.Bold)
+                        }
+                        Text(cm.finding, style = MaterialTheme.typography.bodySmall, color = LockInColors.Ink)
+                        Text("Tindakan: ${cm.action}", style = MaterialTheme.typography.labelSmall, color = LockInColors.Muted)
+                    }
+                }
+
+                if (state.mockExamSessions.isNotEmpty()) {
+                    Text("Riwayat Simulasi Ujian (${state.mockExamSessions.size}x)", style = MaterialTheme.typography.titleMedium, color = LockInColors.Ink)
+                    state.mockExamSessions.take(5).forEach { ms ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(LockInColors.Bg)
+                                .padding(10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(ms.title, style = MaterialTheme.typography.labelMedium, color = LockInColors.Ink, fontWeight = FontWeight.SemiBold)
+                                Text("${ms.correctCount}/${ms.totalQuestions} benar · ${ms.durationSeconds / 60}m ${ms.durationSeconds % 60}d", style = MaterialTheme.typography.labelSmall, color = LockInColors.Muted)
+                            }
+                            StatusPill(
+                                text = "${ms.scorePercent}% · ${ms.verdict.replace('_', ' ')}",
+                                fg = if (ms.verdict == "LULUS_KOMPETITIF") LockInColors.Good else if (ms.verdict == "LULUS_PERBATASAN") LockInColors.Amber else LockInColors.Urgent,
+                                bg = LockInColors.Surface
+                            )
+                        }
+                    }
+                }
+
+                Text("Vonis Kualifikasi Beasiswa (Jujur & Ketat)", style = MaterialTheme.typography.titleMedium, color = LockInColors.Ink)
+                rp.scholarshipAudits.take(6).forEach { aud ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(LockInColors.Bg)
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(aud.title, style = MaterialTheme.typography.labelLarge, color = LockInColors.Ink, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            StatusPill(
+                                text = "${aud.verdictBadge} (${aud.qualificationScore}%)",
+                                fg = when (aud.verdict) {
+                                    "SIAP_SELEKSI", "KOMPETITIF" -> LockInColors.Good
+                                    "PERBATASAN_RISIKO" -> LockInColors.Amber
+                                    else -> LockInColors.Urgent
+                                },
+                                bg = LockInColors.Surface
+                            )
+                        }
+                        Text("${aud.syllabusCoverageSummary} · ${aud.mockExamSummary}", style = MaterialTheme.typography.labelSmall, color = LockInColors.Muted)
+                        Text("Fokus: ${aud.nextMilestone}", style = MaterialTheme.typography.bodySmall, color = LockInColors.Ink)
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
             }
         }
     }

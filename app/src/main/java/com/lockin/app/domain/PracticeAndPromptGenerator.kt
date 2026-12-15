@@ -1273,37 +1273,84 @@ object PracticeAndPromptGenerator {
     private fun generateCombinatorics(rng: Random, nodeId: String, level: Int): PracticeProblem {
         return when (level) {
             1 -> {
-                val n = rng.nextInt(5, 9)
-                val k = rng.nextInt(2, 4)
-                val comb = nCr(n, k)
-                PracticeProblem(
-                    id = "comb1_${n}_$k",
-                    nodeId = nodeId,
-                    topicLabel = "Kombinatorika · Lv 1 Kombinasi Dasar",
-                    question = "Dari $n kandidat teknik, berapa banyak cara memilih tim beranggotakan $k orang (urutan tidak diperhatikan)?",
-                    expectedNumericAnswer = comb.toDouble(),
-                    solutionSteps = listOf(
-                        "Gunakan kombinasi C($n, $k) = $n! / ($k! * (${n - k})!).",
-                        "C($n, $k) = $comb."
-                    ),
-                    oralEnglishHint = "Since selection order does not matter, compute the binomial coefficient $n choose $k."
-                )
+                if (rng.nextInt(2) == 0) {
+                    val n = rng.nextInt(5, 9)
+                    val k = rng.nextInt(2, 4)
+                    val comb = nCr(n, k)
+                    PracticeProblem(
+                        id = "comb1_${n}_$k",
+                        nodeId = nodeId,
+                        topicLabel = "Kombinatorika · Lv 1 Kombinasi Dasar",
+                        question = "Dari $n kandidat teknik, berapa banyak cara memilih tim beranggotakan $k orang (urutan tidak diperhatikan)?",
+                        expectedNumericAnswer = comb.toDouble(),
+                        solutionSteps = listOf(
+                            "Gunakan kombinasi C($n, $k) = $n! / ($k! * (${n - k})!).",
+                            "C($n, $k) = $comb."
+                        ),
+                        oralEnglishHint = "Since selection order does not matter, compute the binomial coefficient $n choose $k.",
+                        examTag = "SH Debrecen CS · mathematics_1_1"
+                    )
+                } else {
+                    // SH Debrecen official mathematics_1_1.pdf staple: Descriptive Statistics (Mean & Median)
+                    val base = rng.nextInt(4, 14)
+                    val d = rng.nextInt(2, 5)
+                    val data = listOf(base - 2 * d, base - d, base, base + d, base + 2 * d)
+                    PracticeProblem(
+                        id = "comb1_stat_${base}_$d",
+                        nodeId = nodeId,
+                        topicLabel = "Statistika · Lv 1 Rata-rata & Median",
+                        question = "Lima pengukuran jarak sensor (cm) tercatat: ${data.joinToString(", ")}. Hitung nilai rata-rata (mean) dari kelima data tersebut.",
+                        expectedNumericAnswer = base.toDouble(),
+                        solutionSteps = listOf(
+                            "Jumlahkan seluruh 5 data: ${data.sum()}.",
+                            "Bagi dengan banyak data (5): ${data.sum()} / 5 = $base."
+                        ),
+                        oralEnglishHint = "Sum all five sensor readings and divide by five; because the sequence is symmetric, the mean equals the middle value $base.",
+                        examTag = "SH Debrecen CS · mathematics_1_1"
+                    )
+                }
             }
             2 -> {
-                val n = rng.nextInt(5, 8)
-                val perm = n * (n - 1) * (n - 2)
-                PracticeProblem(
-                    id = "comb2_perm_$n",
-                    nodeId = nodeId,
-                    topicLabel = "Kombinatorika · Lv 2 Permutasi Peran",
-                    question = "Dari $n anggota lab robotika, berapa cara memilih 1 Ketua, 1 Hardware Lead, dan 1 Vision Lead (semua posisi berbeda)?",
-                    expectedNumericAnswer = perm.toDouble(),
-                    solutionSteps = listOf(
-                        "Karena jabatan berbeda, urutan DIPERHATIKAN -> gunakan permutasi P($n, 3).",
-                        "P($n, 3) = $n * ${n - 1} * ${n - 2} = $perm."
-                    ),
-                    oralEnglishHint = "Because each role is distinct, order matters, so multiply $n by ${n - 1} by ${n - 2}."
-                )
+                if (rng.nextInt(2) == 0) {
+                    val n = rng.nextInt(5, 11)
+                    val perm = n * (n - 1) * (n - 2)
+                    PracticeProblem(
+                        id = "comb2_perm_$n",
+                        nodeId = nodeId,
+                        topicLabel = "Kombinatorika · Lv 2 Permutasi Peran",
+                        question = "Dari $n anggota lab robotika, berapa cara memilih 1 Ketua, 1 Hardware Lead, dan 1 Vision Lead (semua posisi berbeda)?",
+                        expectedNumericAnswer = perm.toDouble(),
+                        solutionSteps = listOf(
+                            "Karena jabatan berbeda, urutan DIPERHATIKAN -> gunakan permutasi P($n, 3).",
+                            "P($n, 3) = $n * ${n - 1} * ${n - 2} = $perm."
+                        ),
+                        oralEnglishHint = "Because each role is distinct, order matters, so multiply $n by ${n - 1} by ${n - 2}.",
+                        examTag = "SH Debrecen CS"
+                    )
+                } else {
+                    // SH Debrecen official syllabus: Sets & Venn Diagram Inclusion-Exclusion |A u B| = |A| + |B| - |A n B|
+                    val a = rng.nextInt(18, 32)
+                    val b = rng.nextInt(15, 28)
+                    val both = rng.nextInt(5, minOf(a, b) - 3)
+                    val totalClass = a + b - both + rng.nextInt(4, 12)
+                    val neither = totalClass - (a + b - both)
+                    PracticeProblem(
+                        id = "comb2_venn_${a}_${b}_$both",
+                        nodeId = nodeId,
+                        topicLabel = "Himpunan & Venn · Lv 2 Inklusi-Eksklusi",
+                        question = "Di kelas CS berisi $totalClass mahasiswa, $a menguasai Python, $b menguasai C++, dan $both menguasai keduanya. Berapa mahasiswa yang TIDAK menguasai keduanya?",
+                        expectedNumericAnswer = neither.toDouble(),
+                        solutionSteps = listOf(
+                            "Gunakan prinsip inklusi-eksklusi: |Python u C++| = $a + $b - $both = ${a + b - both}.",
+                            "Mahasiswa yang tidak menguasai keduanya = $totalClass - ${a + b - both} = $neither."
+                        ),
+                        oralEnglishHint = "Apply inclusion-exclusion: union size is $a + $b - $both, then subtract from total $totalClass.",
+                        examTag = "SH Debrecen CS · mathematics_1_1 · TU Delft CST",
+                        trapDiagnostics = listOf(
+                            (a + b - both).toDouble() to "Nilai ${a + b - both} adalah jumlah yang menguasai minimal satu bahasa! Pertanyaannya yang TIDAK menguasai keduanya (komplemen dari $totalClass)."
+                        )
+                    )
+                }
             }
             3 -> {
                 if (rng.nextInt(2) == 0) {
@@ -1691,7 +1738,7 @@ object PracticeAndPromptGenerator {
                         ),
                         examTag = "SH Debrecen CS · Discrete Logic"
                     )
-                } else {
+                } else if (rng.nextInt(2) == 0) {
                     // Modular Arithmetic / Discrete CS (MIT 6.042J staple): remainder of a^k mod m
                     val m = listOf(5, 7, 9)[rng.nextInt(3)]
                     val base = m + rng.nextInt(2, 4) // base === r (mod m)
@@ -1710,6 +1757,29 @@ object PracticeAndPromptGenerator {
                         ),
                         oralEnglishHint = "Reduce $base modulo $m to $r first, then evaluate ($r^2 + $r) mod $m.",
                         examTag = "MIT 6.042J · SH Debrecen CS"
+                    )
+                } else {
+                    // TU Delft CSE CST Algorithmic Thinking: Pseudocode Loop & Conditional State Tracing
+                    val n = rng.nextInt(5, 9)
+                    val addEven = rng.nextInt(2, 5)
+                    val subOdd = rng.nextInt(1, 3)
+                    var acc = 0
+                    for (i in 1..n) {
+                        acc = if (i % 2 == 0) acc + addEven else acc - subOdd
+                    }
+                    return PracticeProblem(
+                        id = "log3_algo_loop_${n}_${addEven}_$subOdd",
+                        nodeId = nodeId,
+                        topicLabel = "Algoritma CST · Lv 3 Trace Pseudocode",
+                        question = "Diberikan pseudocode: acc = 0; for i = 1 to $n: if (i genap) acc = acc + $addEven else acc = acc - $subOdd. Berapa nilai akhir acc?",
+                        expectedNumericAnswer = acc.toDouble(),
+                        solutionSteps = listOf(
+                            "Hitung jumlah bilangan genap dan ganjil dari 1 sampai $n: genap = ${n / 2}, ganjil = ${(n + 1) / 2}.",
+                            "Setiap iterasi genap menambah $addEven, setiap ganjil mengurangi $subOdd.",
+                            "Nilai akhir acc = (${n / 2})*($addEven) - (${(n + 1) / 2})*($subOdd) = $acc."
+                        ),
+                        oralEnglishHint = "Count how many integers from 1 to $n are even versus odd, then compute even_count * $addEven minus odd_count * $subOdd.",
+                        examTag = "TU Delft CSE CST · SH Debrecen CS · MIT"
                     )
                 }
             }
@@ -1731,7 +1801,7 @@ object PracticeAndPromptGenerator {
                         ),
                         examTag = "MIT 6.042J · SH Debrecen CS"
                     )
-                } else {
+                } else if (rng.nextInt(2) == 0) {
                     // Master Lv 4: Pigeonhole Principle (MIT 6.042J / Olympiad CS)
                     val colors = rng.nextInt(3, 8)
                     val targetSame = rng.nextInt(2, 4)
@@ -1752,6 +1822,27 @@ object PracticeAndPromptGenerator {
                         trapDiagnostics = listOf(
                             (colors * (targetSame - 1)).toDouble() to "Nilai ${colors * (targetSame - 1)} masih skenario terburuk! Tambahkan +1 agar kondisi PASTI terjamin."
                         )
+                    )
+                } else {
+                    // Master Lv 4: TU Delft CSE CST Recursion Tracing f(n) = 2*f(n-1) + c
+                    val baseVal = rng.nextInt(1, 4)
+                    val c = rng.nextInt(1, 4)
+                    val n = rng.nextInt(4, 6)
+                    var cur = baseVal
+                    val trace = mutableListOf("f(1) = $baseVal")
+                    for (k in 2..n) {
+                        cur = 2 * cur + c
+                        trace.add("f($k) = 2*${(cur - c) / 2} + $c = $cur")
+                    }
+                    return PracticeProblem(
+                        id = "log4_rec_${baseVal}_${c}_$n",
+                        nodeId = nodeId,
+                        topicLabel = "Algoritma CST · Lv 4 Trace Rekursi",
+                        question = "Fungsi rekursif didefinisikan: f(1) = $baseVal dan f(n) = 2*f(n - 1) + $c untuk n >= 2. Hitung nilai f($n).",
+                        expectedNumericAnswer = cur.toDouble(),
+                        solutionSteps = trace,
+                        oralEnglishHint = "Unroll the recursion bottom-up from the base case f(1) = $baseVal up to f($n).",
+                        examTag = "TU Delft CSE CST · MIT 6.006 · SH Debrecen CS"
                     )
                 }
             }
@@ -1988,7 +2079,7 @@ object PracticeAndPromptGenerator {
                 }
             }
             else -> {
-                when (rng.nextInt(4)) {
+                when (rng.nextInt(8)) {
                     0 -> {
                         // Master Lv 4: Inelastic collision momentum conservation
                         val m1 = rng.nextInt(2, 6)
@@ -2052,7 +2143,7 @@ object PracticeAndPromptGenerator {
                             )
                         )
                     }
-                    else -> {
+                    3 -> {
                         // Master Lv 4: Work-Energy with Friction stopping distance d = v^2 / (2*mu*g)
                         val v0 = listOf(10, 20)[rng.nextInt(2)]
                         val muChoice = listOf(0.25, 0.5)[rng.nextInt(2)]
@@ -2070,6 +2161,101 @@ object PracticeAndPromptGenerator {
                             ),
                             oralEnglishHint = "Equate initial kinetic energy 1/2*m*v^2 to friction work mu*m*g*d; mass cancels leaving d = v^2/(2*mu*g).",
                             examTag = "MIT 8.01 · MEXT Physics · Robotics"
+                        )
+                    }
+                    4 -> {
+                        // MEXT Physics Official Past-Paper Staple: Doppler Effect (source approaching stationary observer)
+                        // v_sound = 340 m/s; vs in {20, 40}; choose f0 multiple of (340 - vs) / 20 so f' is exact integer!
+                        val vs = listOf(20, 40)[rng.nextInt(2)]
+                        val denom = 340 - vs // 320 or 300
+                        val k = rng.nextInt(2, 5)
+                        val f0 = (denom / 20) * 20 * k / 2 // clean integer
+                        val fObs = (f0.toDouble() * 340.0) / denom.toDouble()
+                        PracticeProblem(
+                            id = "phys4_doppler_${f0}_$vs",
+                            nodeId = nodeId,
+                            topicLabel = "Gelombang · Lv 4 MEXT (Efek Doppler)",
+                            question = "Sirine robot memancarkan bunyi f0 = $f0 Hz sambil bergerak MENDEKATI pengamat diam dengan kelajuan vs = $vs m/s (cepat rambat bunyi di udara v = 340 m/s). Hitung frekuensi yang didengar pengamat (Hz).",
+                            expectedNumericAnswer = fObs,
+                            solutionSteps = listOf(
+                                "Rumus Efek Doppler (sumber mendekati pengamat diam): f' = f0 * v / (v - vs).",
+                                "Substitusi: f' = $f0 * 340 / (340 - $vs) = $f0 * 340 / $denom = $fObs Hz."
+                            ),
+                            oralEnglishHint = "When a sound source approaches a stationary observer, observed frequency increases: f' = f0 * v / (v - vs).",
+                            examTag = "MEXT Physics Official Past Paper · GKS-U",
+                            trapDiagnostics = listOf(
+                                (f0.toDouble() * 340.0 / (340.0 + vs)) to "Sumber MENDEKATI pengamat -> penyebut dikurangi (v - vs) agar frekuensi terdengar lebih TINGGI, bukan (v + vs)!"
+                            )
+                        )
+                    }
+                    5 -> {
+                        // MEXT Physics Official Past-Paper Staple: Capacitors in Series & Stored Energy
+                        val c1 = listOf(6, 12)[rng.nextInt(2)]
+                        val c2 = if (c1 == 6) 3 else 4 // C_eq = 2 or 3 uF
+                        val cEq = (c1 * c2) / (c1 + c2)
+                        val volt = rng.nextInt(4, 11) * 2 // even voltage for clean 0.5*C*V^2
+                        val energyMicroJ = 0.5 * cEq * volt * volt
+                        PracticeProblem(
+                            id = "phys4_cap_${c1}_${c2}_$volt",
+                            nodeId = nodeId,
+                            topicLabel = "Elektromagnetisme · Lv 4 MEXT (Kapasitor Seri)",
+                            question = "Dua kapasitor C1 = $c1 uF dan C2 = $c2 uF dirangkai SERI lalu dihubungkan ke tegangan V = $volt Volt. Hitung energi total yang tersimpan dalam rangkaian (dalam mikroJoule, uJ).",
+                            expectedNumericAnswer = energyMicroJ,
+                            solutionSteps = listOf(
+                                "Kapasitor SERI memakai rumus kebalikan (berlawanan dengan resistor!): 1/C_eq = 1/$c1 + 1/$c2 -> C_eq = $cEq uF.",
+                                "Energi tersimpan: E = 1/2 * C_eq * V^2 = 0.5 * $cEq * ${volt * volt} = $energyMicroJ uJ."
+                            ),
+                            oralEnglishHint = "Series capacitors combine reciprocally to $cEq microfarads; then apply E = 1/2 * C_eq * V^2.",
+                            examTag = "MEXT Physics Official Past Paper · MIT 8.02",
+                            trapDiagnostics = listOf(
+                                (0.5 * (c1 + c2) * volt * volt) to "Kamu menjumlahkan C1 + C2 (itu rumus kapasitor PARALEL)! Kapasitor SERI memakai 1/C_eq = 1/C1 + 1/C2."
+                            )
+                        )
+                    }
+                    6 -> {
+                        // MEXT Physics Official Past-Paper Staple: First Law of Thermodynamics dU = Q - W
+                        val q = rng.nextInt(40, 120) * 5
+                        val w = rng.nextInt(15, 55) * 5
+                        val du = q - w
+                        PracticeProblem(
+                            id = "phys4_thermo_${q}_$w",
+                            nodeId = nodeId,
+                            topicLabel = "Termodinamika · Lv 4 MEXT (Hukum I Termo)",
+                            question = "Suatu gas ideal menyerap kalor Q = $q J sambil memuai dan melakukan usaha keluar W = $w J terhadap lingkungan. Hitung perubahan energi dalam gas (Delta U, dalam Joule).",
+                            expectedNumericAnswer = du.toDouble(),
+                            solutionSteps = listOf(
+                                "Hukum I Termodinamika: Delta U = Q - W (Q positif saat menyerap kalor, W positif saat gas memuai melakukan usaha).",
+                                "Delta U = $q - $w = $du J."
+                            ),
+                            oralEnglishHint = "By the First Law of Thermodynamics, Delta U = Q - W: heat absorbed minus work done by the expanding gas.",
+                            examTag = "MEXT Physics Official Past Paper",
+                            trapDiagnostics = listOf(
+                                (q + w).toDouble() to "Saat gas MEMUAI melakukan usaha keluar, energi dalam BERKURANG oleh W: Delta U = Q - W, bukan Q + W!"
+                            )
+                        )
+                    }
+                    else -> {
+                        // MEXT Physics Official Past-Paper Staple: Modern Physics - Radioactive Half-Life / Photoelectric Effect
+                        val halfLives = rng.nextInt(2, 5)
+                        val tHalf = rng.nextInt(2, 7)
+                        val totalTime = halfLives * tHalf
+                        val remaining = rng.nextInt(3, 10)
+                        val n0 = remaining * (1 shl halfLives)
+                        PracticeProblem(
+                            id = "phys4_nuc_${n0}_${tHalf}_$totalTime",
+                            nodeId = nodeId,
+                            topicLabel = "Fisika Modern · Lv 4 MEXT (Waktu Paruh)",
+                            question = "Sampel radioaktif bermassa awal $n0 mg memiliki waktu paruh T = $tHalf jam. Berapa massa zat yang tersisa setelah $totalTime jam (mg)?",
+                            expectedNumericAnswer = remaining.toDouble(),
+                            solutionSteps = listOf(
+                                "Hitung jumlah siklus waktu paruh: n = t / T = $totalTime / $tHalf = $halfLives kali peluruhan.",
+                                "Massa tersisa: N = N0 * (1/2)^n = $n0 * (1/2)^$halfLives = $n0 / ${1 shl halfLives} = $remaining mg."
+                            ),
+                            oralEnglishHint = "Divide elapsed time $totalTime by half-life $tHalf to get $halfLives half-lives, then divide $n0 by 2^$halfLives.",
+                            examTag = "MEXT Physics Official Past Paper · Atomic Physics",
+                            trapDiagnostics = listOf(
+                                (n0.toDouble() / (2 * halfLives)) to "Peluruhan bersifat eksponensial (dibagi 2^$halfLives = ${1 shl halfLives}), BUKAN linear (dibagi 2*$halfLives)!"
+                            )
                         )
                     }
                 }
@@ -2198,7 +2384,11 @@ object PracticeAndPromptGenerator {
         InterviewPrompt("int_7", "Technical", "What does a PID controller do? Explain P, I, and D intuitively.", listOf("P = error sekarang, I = akumulasi error, D = redaman laju error")),
         InterviewPrompt("int_8", "Portfolio", "Walk me through the hardest bug you fixed in your robotics/CV code.", listOf("Masalah konkret, metode debugging, metrik perbaikan")),
         InterviewPrompt("int_9", "Future", "What is your 5 to 10 year plan after graduating S1?", listOf("S2/R&D di control/vision, kontribusi lab/industri di Indonesia")),
-        InterviewPrompt("int_10", "Resilience", "How do you handle failing a technical exam or scholarship cycle?", listOf("Evaluasi gate objektif, iterasi terukur, tetap membangun expertise"))
+        InterviewPrompt("int_10", "Resilience", "How do you handle failing a technical exam or scholarship cycle?", listOf("Evaluasi gate objektif, iterasi terukur, tetap membangun expertise")),
+        InterviewPrompt("int_11", "Debrecen Oral Math", "Define a logarithmic function, state its exact domain, and explain how it relates to exponential functions.", listOf("Invers fungsi eksponen y = a^x", "Domain ketat x > 0 dengan basis a > 0, a != 1", "Contoh log_2(8) = 3")),
+        InterviewPrompt("int_12", "Debrecen Oral Math", "What is the discriminant of a quadratic equation, and what does D < 0 mean geometrically for its parabola?", listOf("D = b^2 - 4ac", "D < 0 berarti tidak ada akar real", "Parabola tidak memotong sumbu-x")),
+        InterviewPrompt("int_13", "GKS POSTECH/UNIST", "Your study plan mentions robotics and perception. Pick one math or physics theorem you mastered recently and teach it to me in 45 seconds.", listOf("Sebut nama teorema + asumsi", "Jelaskan intuisi + 1 aplikasi nyata di robot/kontrol")),
+        InterviewPrompt("int_14", "GKS Language Bridge", "How will you manage the 1-year Korean language program while keeping your Calculus and Physics sharp for fast-paced English STEM lectures?", listOf("Target TOPIK harian + blok review STEM mingguan", "Bukti disiplin jadwal terukur"))
     )
 
     fun nextVariedInterviewPrompt(seenIds: Set<String>, seed: Long = System.nanoTime()): InterviewPrompt {

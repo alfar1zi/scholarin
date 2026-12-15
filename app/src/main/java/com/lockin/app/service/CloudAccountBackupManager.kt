@@ -8,6 +8,7 @@ import com.lockin.app.data.local.AppDatabase
 import com.lockin.app.data.local.BlockedAppRuleEntity
 import com.lockin.app.data.local.FocusSessionEntity
 import com.lockin.app.data.local.MasteryNodeEntity
+import com.lockin.app.data.local.MockExamSessionEntity
 import com.lockin.app.data.local.OralDrillRecordingEntity
 import com.lockin.app.data.local.PortfolioProjectEntity
 import com.lockin.app.data.local.PracticeAttemptEntity
@@ -22,7 +23,7 @@ import kotlinx.serialization.json.Json
 
 @Serializable
 data class PortableBackupBundle(
-    val schemaVersion: Int = 6,
+    val schemaVersion: Int = 7,
     val exportedAtEpoch: Long = System.currentTimeMillis(),
     val accountEmail: String = "",
     val settings: LockInSettings = LockInSettings(),
@@ -35,7 +36,8 @@ data class PortableBackupBundle(
     val focusSessions: List<FocusSessionEntity> = emptyList(),
     val oralRecordings: List<OralDrillRecordingEntity> = emptyList(),
     val practiceAttempts: List<PracticeAttemptEntity> = emptyList(),
-    val blockerRules: List<BlockedAppRuleEntity> = emptyList()
+    val blockerRules: List<BlockedAppRuleEntity> = emptyList(),
+    val mockExamSessions: List<MockExamSessionEntity> = emptyList()
 )
 
 data class BackupOperationResult(
@@ -58,7 +60,7 @@ class CloudAccountBackupManager(
     suspend fun buildSnapshot(): PortableBackupBundle {
         val currentSettings = prefs.getCurrentSettings()
         return PortableBackupBundle(
-            schemaVersion = 6,
+            schemaVersion = 7,
             exportedAtEpoch = System.currentTimeMillis(),
             accountEmail = currentSettings.googleEmail,
             // Never export private API keys into portable JSON backups
@@ -72,7 +74,8 @@ class CloudAccountBackupManager(
             focusSessions = db.focusSessionDao().getSinceOnce(0L),
             oralRecordings = db.oralRecordingDao().getAllOnce(),
             practiceAttempts = db.practiceAttemptDao().getAllOnce(),
-            blockerRules = db.blockerDao().getRulesOnce()
+            blockerRules = db.blockerDao().getRulesOnce(),
+            mockExamSessions = db.mockExamDao().getAllOnce()
         )
     }
 
@@ -117,6 +120,7 @@ class CloudAccountBackupManager(
                 db.practiceAttemptDao().upsertAll(bundle.practiceAttempts)
             }
             if (bundle.blockerRules.isNotEmpty()) db.blockerDao().upsertAllRules(bundle.blockerRules)
+            if (bundle.mockExamSessions.isNotEmpty()) db.mockExamDao().upsertAll(bundle.mockExamSessions)
         }
 
         val totalRecords = countRecords(bundle)
@@ -151,5 +155,6 @@ class CloudAccountBackupManager(
             bundle.focusSessions.size +
             bundle.oralRecordings.size +
             bundle.practiceAttempts.size +
-            bundle.blockerRules.size
+            bundle.blockerRules.size +
+            bundle.mockExamSessions.size
 }
