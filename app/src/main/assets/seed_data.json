@@ -1418,6 +1418,226 @@
           "url": "https://www.youtube.com/@CyrillStachniss"
         }
       ]
+    },
+    {
+      "id": "mastery_multivar_vector_calc",
+      "pillar": "ADV_MATH",
+      "trackType": "EVERGREEN_MASTERY",
+      "orderIndex": 18,
+      "title": "Riset 2: Multivariable & Vector Calculus (MIT 18.02)",
+      "description": "Turunan parsial, gradien, matriks Jacobian & Hessian, divergensi, curl, Teorema Gauss/Stokes untuk backprop, EKF Jacobian, dan medan elektromagnetik.",
+      "targetProblems": 35,
+      "targetMinutes": 1200,
+      "resources": [
+        {
+          "title": "MIT 18.02 Multivariable Calculus",
+          "url": "https://ocw.mit.edu/courses/18-02sc-multivariable-calculus-fall-2010/"
+        },
+        {
+          "title": "Paul's Online Notes - Calculus III",
+          "url": "https://tutorial.math.lamar.edu/Classes/CalcIII/CalcIII.aspx"
+        }
+      ]
+    },
+    {
+      "id": "mastery_prob_stochastic",
+      "pillar": "ADV_MATH",
+      "trackType": "EVERGREEN_MASTERY",
+      "orderIndex": 19,
+      "title": "Riset 3: Probability, Bayesian Inference & Stochastic Processes (MIT 6.041)",
+      "description": "Teorema Bayes, fusi Gaussian & propagasi kovariansi, MLE/MAP, rantai Markov, entropi & KL Divergence (inti Probabilistic Robotics & Waymo/NVIDIA).",
+      "targetProblems": 35,
+      "targetMinutes": 1200,
+      "resources": [
+        {
+          "title": "MIT 6.041 Probabilistic Systems Analysis",
+          "url": "https://ocw.mit.edu/courses/6-041sc-probabilistic-systems-analysis-and-applied-probability-fall-2013/"
+        },
+        {
+          "title": "Probabilistic Robotics (Thrun, Burgard, Fox)",
+          "url": "http://www.probabilistic-robotics.org/"
+        }
+      ]
+    },
+    {
+      "id": "mastery_convex_opt",
+      "pillar": "ADV_MATH",
+      "trackType": "EVERGREEN_MASTERY",
+      "orderIndex": 20,
+      "title": "Riset 4: Convex & Numerical Optimization (Stanford EE364A)",
+      "description": "Fungsi konveks, syarat KKT, Gradient Descent, Newton, Gauss-Newton, Levenberg-Marquardt, Quadratic Programming (QP untuk MPC & Bundle Adjustment).",
+      "targetProblems": 30,
+      "targetMinutes": 1200,
+      "resources": [
+        {
+          "title": "Stephen Boyd - Convex Optimization (Free Book)",
+          "url": "https://web.stanford.edu/~boyd/cvxbook/"
+        },
+        {
+          "title": "CVXPY Official Tutorials",
+          "url": "https://www.cvxpy.org/"
+        }
+      ]
+    },
+    {
+      "id": "mastery_classical_lagrangian",
+      "pillar": "FRONTIER_PHYSICS",
+      "trackType": "EVERGREEN_MASTERY",
+      "orderIndex": 21,
+      "title": "Riset 5: Analytical Mechanics (Lagrangian & Robot Dynamics)",
+      "description": "Persamaan Euler-Lagrange, koordinat umum, tensor inersia benda tegar, dinamika manipulator M(q)q'' + C(q,q')q' + G(q) = tau (MIT 6.832 Underactuated).",
+      "targetProblems": 30,
+      "targetMinutes": 1200,
+      "resources": [
+        {
+          "title": "MIT 6.832 Underactuated Robotics (Russ Tedrake)",
+          "url": "https://underactuated.mit.edu/"
+        },
+        {
+          "title": "Modern Robotics (Kevin Lynch & Frank Park)",
+          "url": "https://hades.mech.northwestern.edu/index.php/Modern_Robotics"
+        }
+      ]
+    },
+    {
+      "id": "mastery_em_optics_asml",
+      "pillar": "FRONTIER_PHYSICS",
+      "trackType": "EVERGREEN_MASTERY",
+      "orderIndex": 22,
+      "title": "Riset 6: Electromagnetism, Fourier Optics & Precision Metrology (ASML / CERN)",
+      "description": "Persamaan Maxwell, difraksi & batas resolusi Rayleigh CD = k1 * lambda / NA (inti litografi EUV ASML), interferometri laser, dan fisika LiDAR Time-of-Flight.",
+      "targetProblems": 30,
+      "targetMinutes": 1200,
+      "resources": [
+        {
+          "title": "MIT 8.02 Electricity and Magnetism",
+          "url": "https://ocw.mit.edu/courses/8-02-physics-ii-electricity-and-magnetism-spring-2007/"
+        },
+        {
+          "title": "MIT 2.71 Optics (Fourier Optics & Diffraction)",
+          "url": "https://ocw.mit.edu/courses/2-71-optics-spring-2009/"
+        }
+      ]
+    },
+    {
+      "id": "mastery_dsp_signals",
+      "pillar": "FRONTIER_PHYSICS",
+      "trackType": "EVERGREEN_MASTERY",
+      "orderIndex": 23,
+      "title": "Riset 7: Signals, Systems, FFT & Digital Filtering (MIT 6.003)",
+      "description": "Teorema sampling Nyquist-Shannon, aliasing, DFT/FFT, transformasi-Z, Bode plot & phase margin, desain filter FIR/IIR/Butterworth untuk radar, LiDAR & wafer stage.",
+      "targetProblems": 30,
+      "targetMinutes": 1200,
+      "resources": [
+        {
+          "title": "MIT 6.003 Signals and Systems",
+          "url": "https://ocw.mit.edu/courses/6-003-signals-and-systems-fall-2011/"
+        },
+        {
+          "title": "The Scientist and Engineer's Guide to DSP (Free)",
+          "url": "https://www.dspguide.com/"
+        }
+      ]
+    },
+    {
+      "id": "mastery_cuda_parallel",
+      "pillar": "CONTROL_ROBOTICS",
+      "trackType": "EVERGREEN_MASTERY",
+      "orderIndex": 24,
+      "title": "Riset 10: GPU Architecture, CUDA & TensorRT Inference (NVIDIA Research)",
+      "description": "SIMT warp scheduling, shared memory coalescing, Roofline arithmetic intensity, kuantisasi FP16/INT8 TensorRT, dan kernel CUDA untuk persepsi 3D real-time.",
+      "targetProblems": 25,
+      "targetMinutes": 1200,
+      "resources": [
+        {
+          "title": "NVIDIA CUDA C++ Programming Guide",
+          "url": "https://docs.nvidia.com/cuda/cuda-c-programming-guide/"
+        },
+        {
+          "title": "NVIDIA TensorRT Documentation",
+          "url": "https://docs.nvidia.com/deeplearning/tensorrt/"
+        }
+      ]
+    },
+    {
+      "id": "mastery_deep_learning_3d",
+      "pillar": "PERCEPTION_AI_RESEARCH",
+      "trackType": "EVERGREEN_MASTERY",
+      "orderIndex": 25,
+      "title": "Riset 13: Deep Learning, Transformers & 3D Perception (Waymo / NVIDIA)",
+      "description": "Backpropagation Jacobian, Scaled Dot-Product Attention, ViT/BEVFormer, PointNet++/LiDAR 3D detection, Occupancy Networks, NeRF & 3D Gaussian Splatting.",
+      "targetProblems": 30,
+      "targetMinutes": 1500,
+      "resources": [
+        {
+          "title": "Stanford CS231n Deep Learning for Computer Vision",
+          "url": "https://cs231n.stanford.edu/"
+        },
+        {
+          "title": "Dive into Deep Learning (d2l.ai)",
+          "url": "https://d2l.ai/"
+        }
+      ]
+    },
+    {
+      "id": "mastery_rl_sim2real",
+      "pillar": "PERCEPTION_AI_RESEARCH",
+      "trackType": "EVERGREEN_MASTERY",
+      "orderIndex": 26,
+      "title": "Riset 14: Reinforcement Learning, Diffusion Policy & Sim-to-Real (Isaac Lab)",
+      "description": "MDP, persamaan Bellman optimal, PPO/SAC, Domain Randomization, Diffusion Policy, dan simulasi fisika GPU (NVIDIA Isaac Lab / MuJoCo) untuk robotika otonom.",
+      "targetProblems": 25,
+      "targetMinutes": 1500,
+      "resources": [
+        {
+          "title": "OpenAI Spinning Up in Deep RL",
+          "url": "https://spinningup.openai.com/"
+        },
+        {
+          "title": "NVIDIA Isaac Lab Documentation",
+          "url": "https://isaac-sim.github.io/IsaacLab/"
+        }
+      ]
+    },
+    {
+      "id": "mastery_sensor_fusion_edge",
+      "pillar": "PERCEPTION_AI_RESEARCH",
+      "trackType": "EVERGREEN_MASTERY",
+      "orderIndex": 27,
+      "title": "Riset 15: Multi-Sensor Fusion (LiDAR-Radar-Camera) & Field Autonomy (Anduril)",
+      "description": "Kalibrasi ekstrinsik & sinkronisasi waktu, navigasi tanpa GPS (GPS-denied VIO), Multi-Object Tracking (Hungarian/SORT/JPDA), deteksi anomali & fail-safe.",
+      "targetProblems": 25,
+      "targetMinutes": 1500,
+      "resources": [
+        {
+          "title": "ETH Zurich Autonomous Systems Lab (ASL)",
+          "url": "https://asl.ethz.ch/"
+        },
+        {
+          "title": "GTSAM Factor Graphs for Robotics",
+          "url": "https://gtsam.org/"
+        }
+      ]
+    },
+    {
+      "id": "mastery_research_paper_craft",
+      "pillar": "PERCEPTION_AI_RESEARCH",
+      "trackType": "EVERGREEN_MASTERY",
+      "orderIndex": 28,
+      "title": "Riset 16: Research Paper Reading, Reproducibility & First-Author Craft (CVPR/ICRA)",
+      "description": "Membedah paper secara kritis (asumsi, ablation, baseline, failure mode), eksperimen terkontrol, replikasi kode, dan penulisan paper LaTeX standar IEEE/CVPR/NeurIPS.",
+      "targetProblems": 20,
+      "targetMinutes": 1200,
+      "resources": [
+        {
+          "title": "Papers With Code - SOTA Benchmarks",
+          "url": "https://paperswithcode.com/"
+        },
+        {
+          "title": "MIT 6.S094 / ArXiv CS.RO Robotics Papers",
+          "url": "https://arxiv.org/list/cs.RO/recent"
+        }
+      ]
     }
   ],
   "portfolioProjects": [
@@ -1495,6 +1715,96 @@
         },
         {
           "title": "Write-up teknis untuk portofolio & wawancara",
+          "done": false
+        }
+      ]
+    },
+    {
+      "id": "proj_asml_wafer_control",
+      "title": "ASML-Style Nanometer Wafer Stage: PID vs LQR/MPC & Interferometry Sim",
+      "domain": "ASML_CONTROL_METROLOGY",
+      "status": "PLANNED",
+      "repoUrl": "",
+      "essayHookNote": "Portofolio kontrol presisi nanometer + feedforward + interferometri langsung relevan dengan R&D ASML.",
+      "milestones": [
+        {
+          "title": "Modelkan plant state-space massa-pegas-redaman meja wafer + gangguan getaran lantai",
+          "done": false
+        },
+        {
+          "title": "Rancang kontroler PID + Notch Filter dan ukur settling time & overshoot",
+          "done": false
+        },
+        {
+          "title": "Implementasi LQR / MPC diskret + kompensasi feedforward akselerasi",
+          "done": false
+        },
+        {
+          "title": "Tambahkan simulasi noise interferometri laser & uji Bode stability margin",
+          "done": false
+        },
+        {
+          "title": "Publikasi repo GitHub lengkap grafik perbandingan RMSE PID vs LQR/MPC",
+          "done": false
+        }
+      ]
+    },
+    {
+      "id": "proj_cuda_bev",
+      "title": "Real-Time 3D LiDAR Point Cloud Voxelizer & BEV Perception (CUDA / PyTorch)",
+      "domain": "NVIDIA_WAYMO_3D_AI",
+      "status": "PLANNED",
+      "repoUrl": "",
+      "essayHookNote": "Membuktikan kemampuan sistem persepsi 3D real-time & optimasi GPU standar Waymo dan NVIDIA Research.",
+      "milestones": [
+        {
+          "title": "Muat dataset KITTI / nuScenes LiDAR point cloud & visualisasi proyeksi Bird's-Eye View (BEV)",
+          "done": false
+        },
+        {
+          "title": "Implementasi voxelization & ground-plane removal (RANSAC) di Python/C++",
+          "done": false
+        },
+        {
+          "title": "Akselerasi pipeline dengan kernel CUDA / PyTorch GPU + benchmark latency <15 ms",
+          "done": false
+        },
+        {
+          "title": "Evaluasi mAP / IoU 3D bounding box + ekspor model ke ONNX/TensorRT FP16",
+          "done": false
+        },
+        {
+          "title": "Tulis technical report + ablation study ala paper CVPR/ICRA",
+          "done": false
+        }
+      ]
+    },
+    {
+      "id": "proj_gps_denied_vio",
+      "title": "GPS-Denied Visual-Inertial Odometry (VIO) & Multi-Sensor Fault Detector",
+      "domain": "ANDURIL_AUTONOMY",
+      "status": "PLANNED",
+      "repoUrl": "",
+      "essayHookNote": "Menunjukkan ketangguhan navigasi drone tanpa GPS dengan fusi kamera-IMU dan deteksi anomali sensor.",
+      "milestones": [
+        {
+          "title": "Uji dataset EuRoC MAV (stereo/mono camera + 200Hz IMU) dan sinkronisasi timestamp",
+          "done": false
+        },
+        {
+          "title": "Implementasi feature tracking (Lucas-Kanade Optical Flow) + Essential Matrix pose estimation",
+          "done": false
+        },
+        {
+          "title": "Fusi IMU pre-integration dengan visual odometry via Error-State EKF / Factor Graph",
+          "done": false
+        },
+        {
+          "title": "Tambahkan detektor anomali Chi-Square (Mahalanobis) untuk menolak outlier sensor rusak/spoofing",
+          "done": false
+        },
+        {
+          "title": "Evaluasi ATE/RPE trajectory error & dokumentasikan failure modes di GitHub",
           "done": false
         }
       ]

@@ -55,7 +55,7 @@ object BlockSummaryRepository {
         )
     }
 
-    val allGuides: Map<String, BlockSummaryGuide> = mapOf(
+    val allGuides: Map<String, BlockSummaryGuide> = FrontierBlockSummaryCatalog.guides + mapOf(
         "math_b1_algebra" to BlockSummaryGuide(
             nodeId = "math_b1_algebra",
             blockTitle = "Blok 1: Aljabar & Persamaan",

@@ -80,16 +80,18 @@ object PracticeAndPromptGenerator {
         val rng = Random(seed)
         val level = (forcedLevel ?: MasteryLevel.fromDifficultyCode(difficulty).level).coerceIn(1, 4)
         val levelEnum = MasteryLevel.fromLevel(level)
-        val raw = when (nodeId) {
-            "math_b1_algebra" -> generateAlgebra(rng, nodeId, level)
-            "math_b2_functions" -> generateFunctions(rng, nodeId, level)
-            "math_b3_trig" -> generateTrig(rng, nodeId, level)
-            "math_b4_calculus" -> generateCalculus(rng, nodeId, level)
-            "math_b5_sequences" -> generateSequences(rng, nodeId, level)
-            "math_b6_combinatorics" -> generateCombinatorics(rng, nodeId, level)
-            "math_b7_matrices_vectors" -> generateMatrixVector(rng, nodeId, level)
-            "math_b8_logic" -> generateLogic(rng, nodeId, level)
-            "phys_mext_core" -> generatePhysics(rng, nodeId, level)
+        val raw = when {
+            ResearchEngineeringProblemGenerator.isFrontierNode(nodeId) ->
+                ResearchEngineeringProblemGenerator.generate(nodeId, level, rng)
+            nodeId == "math_b1_algebra" -> generateAlgebra(rng, nodeId, level)
+            nodeId == "math_b2_functions" -> generateFunctions(rng, nodeId, level)
+            nodeId == "math_b3_trig" -> generateTrig(rng, nodeId, level)
+            nodeId == "math_b4_calculus" -> generateCalculus(rng, nodeId, level)
+            nodeId == "math_b5_sequences" -> generateSequences(rng, nodeId, level)
+            nodeId == "math_b6_combinatorics" -> generateCombinatorics(rng, nodeId, level)
+            nodeId == "math_b7_matrices_vectors" -> generateMatrixVector(rng, nodeId, level)
+            nodeId == "math_b8_logic" -> generateLogic(rng, nodeId, level)
+            nodeId == "phys_mext_core" -> generatePhysics(rng, nodeId, level)
             else -> generateAlgebra(rng, "math_b1_algebra", level)
         }
         return enrichScaffolding(

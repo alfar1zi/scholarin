@@ -2408,9 +2408,10 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
             }
         )
     }
-    // SHEET 10: Quiz Topic Picker (zero horizontal chip clipping)
+    // SHEET 10: Quiz Topic Picker (Scholarship STEM + all 16 Frontier Research & Principal Engineering blocks!)
     if (showQuizTopicSheet) {
-        val practiceNodes = state.masteryNodes.filter { it.pillar == "MATH" || it.pillar == "PHYSICS" }
+        val scholarshipPracticeNodes = state.masteryNodes.filter { it.pillar == "MATH" || it.pillar == "PHYSICS" }
+        val frontierPracticeNodes = state.masteryNodes.filter { it.trackType == "EVERGREEN_MASTERY" }.sortedBy { it.orderIndex }
         CalmBottomSheet(
             onDismissRequest = { showQuizTopicSheet = false }
         ) {
@@ -2423,7 +2424,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
             ) {
                 Text("Pilih Topik Latihan", style = MaterialTheme.typography.titleLarge, color = LockInColors.Ink)
                 LazyColumn(
-                    modifier = Modifier.height(300.dp),
+                    modifier = Modifier.height(360.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     item {
@@ -2439,7 +2440,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                             }
                         )
                     }
-                    items(practiceNodes, key = { it.id }) { n ->
+                    items(scholarshipPracticeNodes, key = { it.id }) { n ->
                         val sk = bktById[n.id]
                         val isLocked = sk != null && !sk.prerequisitesMet
                         IosDisclosureRow(
@@ -2464,6 +2465,43 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                                 }
                             }
                         )
+                    }
+                    if (frontierPracticeNodes.isNotEmpty()) {
+                        item {
+                            Text(
+                                "Riset & Principal Engineering (Waymo · NVIDIA · ASML · Anduril)",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = LockInColors.AccentHi,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(top = 10.dp, bottom = 4.dp)
+                            )
+                        }
+                        items(frontierPracticeNodes, key = { it.id }) { n ->
+                            val sk = bktById[n.id]
+                            val isLocked = sk != null && !sk.prerequisitesMet
+                            IosDisclosureRow(
+                                title = n.title.substringBefore(" ("),
+                                subtitle = if (isLocked) sk?.nextLevelRequirementText else sk?.let { "${MasteryLevel.fromLevel(it.unlockedLevel).fullLabel} · BKT ${it.bktMasteryPercent}%" },
+                                leadingDotColor = if (isLocked) null else LockInColors.AccentHi,
+                                leadingIconRes = if (isLocked) R.drawable.ic_lock else null,
+                                value = when {
+                                    isLocked -> "Terkunci"
+                                    quizNodeId == n.id -> "Aktif"
+                                    sk != null -> "Lv ${sk.unlockedLevel}/4"
+                                    else -> null
+                                },
+                                valueColor = if (isLocked) LockInColors.Subtle else LockInColors.AccentHi,
+                                muted = isLocked,
+                                onClick = {
+                                    if (isLocked) {
+                                        vm.notifyMessage("Terkunci. ${sk?.nextLevelRequirementText ?: "Selesaikan blok prasyaratnya dulu."}")
+                                    } else {
+                                        advanceToFreshQuiz(nextNodeId = n.id, nextLevel = 0)
+                                        showQuizTopicSheet = false
+                                    }
+                                }
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.height(16.dp))

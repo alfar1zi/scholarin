@@ -49,11 +49,14 @@ import com.lockin.app.data.model.LearningResource
 import com.lockin.app.data.model.ProjectMilestone
 import com.lockin.app.domain.BlockSummaryRepository
 import com.lockin.app.domain.MasteryLevel
+import com.lockin.app.domain.ProjectTutorialRepository
 import com.lockin.app.domain.UserBlockNote
 import com.lockin.app.ui.FocusNavigationRequest
 import com.lockin.app.ui.MainUiState
 import com.lockin.app.ui.MainViewModel
+import com.lockin.app.ui.components.BentoTile
 import com.lockin.app.ui.components.BlockSummaryDialog
+import com.lockin.app.ui.components.ProjectTutorialDialog
 import com.lockin.app.ui.components.warmSageSwitchColors
 import com.lockin.app.ui.components.CalmBottomSheet
 import com.lockin.app.ui.components.CalmProgressBar
@@ -85,6 +88,7 @@ fun MasteryScreen(
     var inspectedNode by remember { mutableStateOf<MasteryNodeEntity?>(null) }
     var summaryNode by remember { mutableStateOf<MasteryNodeEntity?>(null) }
     var inspectedProject by remember { mutableStateOf<PortfolioProjectEntity?>(null) }
+    var tutorialProject by remember { mutableStateOf<PortfolioProjectEntity?>(null) }
     var showGitHubSheet by remember { mutableStateOf(false) }
     var showAddProjectDialog by remember { mutableStateOf(false) }
     var showAddScheduleDialog by remember { mutableStateOf(false) }
@@ -106,7 +110,7 @@ fun MasteryScreen(
 
         item {
             SegmentedPillBar(
-                options = listOf("Silabus", "Evergreen", "Proyek", "Jadwal"),
+                options = listOf("Silabus", "Riset & Eng", "Proyek", "Jadwal"),
                 selectedIndex = activeTab,
                 onSelect = { activeTab = it }
             )
@@ -125,50 +129,126 @@ fun MasteryScreen(
                 if (n.targetProblems > 0) (n.completedProblems.toDouble() / n.targetProblems).coerceIn(0.0, 1.0) else 0.0
             }.average().let { (it * 100).roundToInt() }
 
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    IosSectionLabel(
-                        title = if (activeTab == 0) "Silabus Beasiswa · $provenCount/${nodes.size} ($avgPct%)" else "Evergreen · $provenCount/${nodes.size} ($avgPct%)"
-                    )
-                    IosInsetGroup {
-                        nodes.forEachIndexed { idx, node ->
-                            val bkt = bktById[node.id]
-                            val isLockedPrereq = bkt != null && !bkt.prerequisitesMet
-                            val cleanTitle = node.title.substringBefore(" (").trim()
-                            val dotColor = when {
-                                isLockedPrereq -> LockInColors.Subtle
-                                bkt?.remedialModeActive == true -> LockInColors.Amber
-                                bkt?.needsSpacedReview == true -> LockInColors.ShortBreak
-                                bkt?.status == "PERLU PONDASI" -> LockInColors.Urgent
-                                node.stage == "PROVEN" || bkt?.status == "KUAT" -> LockInColors.Good
-                                node.stage == "PRACTICED" || node.stage == "LEARNED" -> LockInColors.Accent
-                                else -> LockInColors.Accent.copy(alpha = 0.45f)
+            if (activeTab == 1) {
+                // Tiered Global Researcher & Principal Engineering Roadmap (Waymo · NVIDIA · ASML · Anduril · CERN)
+                val tierGroups = listOf(
+                    "Tier A · Advanced Math (MIT 18.06 / 18.02 / 6.041 / Boyd)" to listOf("mastery_linalg_ode", "mastery_multivar_vector_calc", "mastery_prob_stochastic", "mastery_convex_opt"),
+                    "Tier B · Frontier Physics, Optics & Signals (ASML / CERN / DSP)" to listOf("mastery_classical_lagrangian", "mastery_em_optics_asml", "mastery_dsp_signals"),
+                    "Tier C · Real-Time Systems, Control & GPU (Waymo / NVIDIA / ASML)" to listOf("mastery_embedded_cpp", "mastery_control_kalman", "mastery_cuda_parallel"),
+                    "Tier D · 3D Vision, SLAM, RL & AI Research (Waymo / NVIDIA / Anduril)" to listOf("mastery_cv_opencv", "mastery_ros2_autonomy", "mastery_deep_learning_3d", "mastery_rl_sim2real", "mastery_sensor_fusion_edge", "mastery_research_paper_craft")
+                )
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        BentoTile(accentGlow = LockInColors.Accent) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Roadmap Riset & Principal Engineer", style = MaterialTheme.typography.titleMedium, color = LockInColors.Ink, fontWeight = FontWeight.Bold)
+                                    StatusPill("${state.adaptivePlan.frontierMasteryPercent}% · ${nodes.size} Blok")
+                                }
+                                Text(
+                                    "Jalur penuh dari S1 menuju kaliber peneliti global (Waymo, NVIDIA Research, ASML, Anduril, CERN/MIT/ETH). Setiap blok dilengkapi Rangkuman First-Principles, Latihan Soal Lv 1-4, & Ujian Kenaikan 80-90%.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = LockInColors.Muted
+                                )
                             }
-                            val rightVal = when {
-                                isLockedPrereq -> "Terkunci"
-                                bkt != null && bkt.attemptsCount > 0 -> "Lv ${bkt.unlockedLevel} · ${bkt.effectiveMasteryPercent}%"
-                                bkt != null -> "Lv ${bkt.unlockedLevel}/4"
-                                else -> "${node.completedProblems}/${node.targetProblems}"
+                        }
+                        tierGroups.forEach { (tierTitle, ids) ->
+                            val groupNodes = ids.mapNotNull { id -> nodes.firstOrNull { it.id == id } }
+                            if (groupNodes.isNotEmpty()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    IosSectionLabel(tierTitle)
+                                    IosInsetGroup {
+                                        groupNodes.forEachIndexed { idx, node ->
+                                            val bkt = bktById[node.id]
+                                            val isLockedPrereq = bkt != null && !bkt.prerequisitesMet
+                                            val cleanTitle = node.title.substringBefore(" (").trim()
+                                            val dotColor = when {
+                                                isLockedPrereq -> LockInColors.Subtle
+                                                bkt?.readyForPromotionExam == true -> LockInColors.AccentHi
+                                                bkt?.remedialModeActive == true -> LockInColors.Amber
+                                                node.stage == "PROVEN" || bkt?.status == "KUAT" -> LockInColors.Good
+                                                else -> LockInColors.Accent
+                                            }
+                                            val rightVal = when {
+                                                isLockedPrereq -> "Terkunci"
+                                                bkt?.readyForPromotionExam == true -> "Ujian ${bkt.pendingExamPassPercent}%"
+                                                bkt != null && bkt.hasRealPractice -> "Lv ${bkt.unlockedLevel} · ${bkt.effectiveMasteryPercent}%"
+                                                bkt != null -> "Lv ${bkt.unlockedLevel}/4"
+                                                else -> "0/${node.targetProblems}"
+                                            }
+                                            val subText = when {
+                                                isLockedPrereq -> bkt?.nextLevelRequirementText
+                                                bkt?.readyForPromotionExam == true -> "Siap Ujian Kenaikan · ketuk untuk mulai"
+                                                else -> node.description.take(64)
+                                            }
+                                            IosDisclosureRow(
+                                                title = cleanTitle,
+                                                subtitle = subText,
+                                                value = rightVal,
+                                                valueColor = dotColor,
+                                                leadingDotColor = if (isLockedPrereq) null else dotColor,
+                                                leadingIconRes = if (isLockedPrereq) R.drawable.ic_lock else null,
+                                                muted = isLockedPrereq,
+                                                onClick = { inspectedNode = node }
+                                            )
+                                            if (idx < groupNodes.lastIndex) {
+                                                IosGroupDivider(startIndent = 62.dp)
+                                            }
+                                        }
+                                    }
+                                }
                             }
-                            val subText = when {
-                                isLockedPrereq -> bkt?.nextLevelRequirementText
-                                bkt?.remedialModeActive == true -> "Mode Remedial · ${node.loggedMinutes} mnt"
-                                bkt != null -> "${MasteryLevel.fromLevel(bkt.unlockedLevel).fullLabel} · ${node.loggedMinutes} mnt"
-                                else -> "${node.loggedMinutes} mnt"
-                            }
+                        }
+                    }
+                }
+            } else {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        IosSectionLabel(
+                            title = "Silabus Beasiswa · $provenCount/${nodes.size} ($avgPct%)"
+                        )
+                        IosInsetGroup {
+                            nodes.forEachIndexed { idx, node ->
+                                val bkt = bktById[node.id]
+                                val isLockedPrereq = bkt != null && !bkt.prerequisitesMet
+                                val cleanTitle = node.title.substringBefore(" (").trim()
+                                val dotColor = when {
+                                    isLockedPrereq -> LockInColors.Subtle
+                                    bkt?.remedialModeActive == true -> LockInColors.Amber
+                                    bkt?.needsSpacedReview == true -> LockInColors.ShortBreak
+                                    bkt?.status == "PERLU PONDASI" -> LockInColors.Urgent
+                                    node.stage == "PROVEN" || bkt?.status == "KUAT" -> LockInColors.Good
+                                    node.stage == "PRACTICED" || node.stage == "LEARNED" -> LockInColors.Accent
+                                    else -> LockInColors.Accent.copy(alpha = 0.45f)
+                                }
+                                val rightVal = when {
+                                    isLockedPrereq -> "Terkunci"
+                                    bkt?.readyForPromotionExam == true -> "Ujian ${bkt.pendingExamPassPercent}%"
+                                    bkt != null && bkt.attemptsCount > 0 -> "Lv ${bkt.unlockedLevel} · ${bkt.effectiveMasteryPercent}%"
+                                    bkt != null -> "Lv ${bkt.unlockedLevel}/4"
+                                    else -> "${node.completedProblems}/${node.targetProblems}"
+                                }
+                                val subText = when {
+                                    isLockedPrereq -> bkt?.nextLevelRequirementText
+                                    bkt?.readyForPromotionExam == true -> "Prasyarat tuntas · ikut Ujian Kenaikan"
+                                    bkt?.remedialModeActive == true -> "Mode Remedial · ${node.loggedMinutes} mnt"
+                                    bkt != null -> "${MasteryLevel.fromLevel(bkt.unlockedLevel).fullLabel} · ${node.loggedMinutes} mnt"
+                                    else -> "${node.loggedMinutes} mnt"
+                                }
 
-                            IosDisclosureRow(
-                                title = cleanTitle,
-                                subtitle = subText,
-                                value = rightVal,
-                                valueColor = dotColor,
-                                leadingDotColor = if (isLockedPrereq) null else dotColor,
-                                leadingIconRes = if (isLockedPrereq) R.drawable.ic_lock else null,
-                                muted = isLockedPrereq,
-                                onClick = { inspectedNode = node }
-                            )
-                            if (idx < nodes.lastIndex) {
-                                IosGroupDivider(startIndent = 62.dp)
+                                IosDisclosureRow(
+                                    title = cleanTitle,
+                                    subtitle = subText,
+                                    value = rightVal,
+                                    valueColor = dotColor,
+                                    leadingDotColor = if (isLockedPrereq) null else dotColor,
+                                    leadingIconRes = if (isLockedPrereq) R.drawable.ic_lock else null,
+                                    muted = isLockedPrereq,
+                                    onClick = { inspectedNode = node }
+                                )
+                                if (idx < nodes.lastIndex) {
+                                    IosGroupDivider(startIndent = 62.dp)
+                                }
                             }
                         }
                     }
@@ -520,10 +600,10 @@ fun MasteryScreen(
                         LiquidGlassPrimaryButton(
                             onClick = {
                                 val reqTab = when {
-                                    node.trackType == "EVERGREEN_MASTERY" || node.pillar == "JAPANESE" -> 0
+                                    node.pillar == "JAPANESE" -> 0
                                     node.id == "eng_academic_writing" -> 3
                                     node.pillar == "ENGLISH" -> 1
-                                    else -> 2
+                                    else -> 2 // Both Scholarship STEM AND all 16 Frontier Mastery blocks launch real Lv 1-4 parametric practice!
                                 }
                                 vm.requestFocusNavigation(
                                     FocusNavigationRequest(
@@ -540,7 +620,7 @@ fun MasteryScreen(
                             modifier = Modifier.weight(1f)
                         ) {
                             Text(
-                                text = if (node.trackType == "EVERGREEN_MASTERY" || node.pillar == "JAPANESE") "Mulai Sesi" else "Latihan",
+                                text = if (node.pillar == "JAPANESE") "Mulai Sesi" else "Latihan Soal",
                                 color = LockInColors.OnAccent,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -616,6 +696,15 @@ fun MasteryScreen(
                         Text(m.title, style = MaterialTheme.typography.bodyMedium, color = if (m.done) LockInColors.Muted else LockInColors.Ink)
                     }
                 }
+                LiquidGlassButton(
+                    onClick = {
+                        tutorialProject = liveProj
+                        inspectedProject = null
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Buka Tutorial Step-by-Step + Blueprint Kode", color = LockInColors.AccentHi, fontWeight = FontWeight.Bold)
+                }
                 LiquidGlassPrimaryButton(
                     onClick = {
                         vm.startFocusSession(liveProj.title, "PROJECT", liveProj.id, "DEEP_WORK", 90)
@@ -629,6 +718,22 @@ fun MasteryScreen(
                 Spacer(Modifier.height(20.dp))
             }
         }
+    }
+
+    tutorialProject?.let { tProj ->
+        val liveProj = state.projects.firstOrNull { it.id == tProj.id } ?: tProj
+        val milestones = remember(liveProj.milestonesJson) {
+            runCatching { vm.json.decodeFromString<List<ProjectMilestone>>(liveProj.milestonesJson) }.getOrDefault(emptyList())
+        }
+        val guide = remember(liveProj.id) { ProjectTutorialRepository.guideFor(liveProj.id, liveProj.title) }
+        ProjectTutorialDialog(
+            guide = guide,
+            milestones = milestones,
+            symbolMode = state.settings.mathSymbolMode,
+            onToggleSymbolMode = { vm.setMathSymbolMode(it) },
+            onToggleMilestone = { mIdx -> vm.toggleProjectMilestone(liveProj, mIdx) },
+            onDismiss = { tutorialProject = null }
+        )
     }
 
     // SHEET 3: GitHub Portfolio Sync

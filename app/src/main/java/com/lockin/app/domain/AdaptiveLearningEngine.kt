@@ -84,7 +84,8 @@ data class AdaptiveLearningPlan(
     val reviewDueNodes: List<SkillMasteryState>,
     val pillarScores: Map<String, Int>, // MATH, PHYSICS, SPEAKING, WRITING
     val overallReadinessPercent: Int,
-    val headlineGuidance: String
+    val headlineGuidance: String,
+    val frontierMasteryPercent: Int = 0
 )
 
 private data class PracticeTraceResult(
@@ -141,7 +142,24 @@ object AdaptiveLearningEngine {
         "phys_mext_core" to listOf("math_b1_algebra"),
         "eng_oral_math" to emptyList(),
         "eng_interview_academic" to emptyList(),
-        "eng_academic_writing" to emptyList()
+        "eng_academic_writing" to emptyList(),
+        // Frontier Research & Principal Engineering Roadmap (4 parallel Tier entry points, sequential depth inside each Tier)
+        "mastery_linalg_ode" to emptyList(),
+        "mastery_multivar_vector_calc" to listOf("mastery_linalg_ode"),
+        "mastery_prob_stochastic" to listOf("mastery_multivar_vector_calc"),
+        "mastery_convex_opt" to listOf("mastery_prob_stochastic"),
+        "mastery_classical_lagrangian" to emptyList(),
+        "mastery_em_optics_asml" to listOf("mastery_classical_lagrangian"),
+        "mastery_dsp_signals" to listOf("mastery_em_optics_asml"),
+        "mastery_embedded_cpp" to emptyList(),
+        "mastery_control_kalman" to listOf("mastery_embedded_cpp"),
+        "mastery_cuda_parallel" to listOf("mastery_control_kalman"),
+        "mastery_cv_opencv" to emptyList(),
+        "mastery_ros2_autonomy" to listOf("mastery_cv_opencv"),
+        "mastery_deep_learning_3d" to listOf("mastery_ros2_autonomy"),
+        "mastery_rl_sim2real" to listOf("mastery_deep_learning_3d"),
+        "mastery_sensor_fusion_edge" to listOf("mastery_rl_sim2real"),
+        "mastery_research_paper_craft" to emptyList()
     )
 
     fun canPracticeNode(plan: AdaptiveLearningPlan, nodeId: String): Boolean {
@@ -163,8 +181,13 @@ object AdaptiveLearningEngine {
         mockExamSessions: List<MockExamSessionEntity>? = null
     ): AdaptiveLearningPlan {
         val examNodes = masteryNodes
-            .filter { it.trackType == "SCHOLARSHIP" && (mextEnabled || it.pillar != "JAPANESE") }
+            .filter {
+                (it.trackType == "SCHOLARSHIP" && (mextEnabled || it.pillar != "JAPANESE")) ||
+                    it.trackType == "EVERGREEN_MASTERY"
+            }
             .sortedBy { it.orderIndex }
+        val scholarshipNodeIds = examNodes.filter { it.trackType == "SCHOLARSHIP" }.map { it.id }.toSet()
+        val frontierNodeIds = examNodes.filter { it.trackType == "EVERGREEN_MASTERY" }.map { it.id }.toSet()
 
         if (examNodes.isEmpty()) {
             return AdaptiveLearningPlan(
@@ -457,8 +480,11 @@ object AdaptiveLearningEngine {
             )
         }
 
-        // Zone of Proximal Development (ZPD) ranking: unlocked & active frontier first, NEVER recommend a locked block
-        val topFocus = states
+        // Zone of Proximal Development (ZPD) ranking strictly on SCHOLARSHIP syllabus nodes so Frontier Research blocks
+        // never distort or dilute undergraduate scholarship readiness, while Frontier blocks retain full BKT & Promotion Exams.
+        val scholarshipStates = states.filter { it.nodeId in scholarshipNodeIds }
+        val frontierStates = states.filter { it.nodeId in frontierNodeIds }
+        val topFocus = scholarshipStates
             .sortedWith(
                 compareBy<SkillMasteryState> { !it.prerequisitesMet }
                     .thenBy {
@@ -474,18 +500,22 @@ object AdaptiveLearningEngine {
                     .thenBy { it.unlockedLevel }
                     .thenBy { it.effectiveMasteryPercent }
             )
-            .firstOrNull()
+            .firstOrNull() ?: states.firstOrNull()
 
-        val reviewDue = states.filter { it.prerequisitesMet && it.needsSpacedReview }
+        val reviewDue = scholarshipStates.filter { it.prerequisitesMet && it.needsSpacedReview }
 
         fun pillarAvg(predicate: (SkillMasteryState) -> Boolean): Int {
-            val allInPillar = states.filter(predicate)
+            val allInPillar = scholarshipStates.filter(predicate)
             val measured = allInPillar.filter { it.attemptsCount > 0 && it.effectiveMasteryPercent > 0 }
             if (measured.isEmpty()) return 0
             val sum = allInPillar.sumOf {
                 if (it.attemptsCount > 0 && it.effectiveMasteryPercent > 0) it.effectiveMasteryPercent else 0
             }
             return (sum.toDouble() / allInPillar.size).roundToInt()
+        }
+        val frontierPct = if (frontierStates.isEmpty()) 0 else {
+            val sum = frontierStates.sumOf { if (it.hasRealPractice) it.effectiveMasteryPercent else 0 }
+            (sum.toDouble() / frontierStates.size).roundToInt()
         }
 
         val mathAvg = pillarAvg { it.pillar == "MATH" }
@@ -522,7 +552,8 @@ object AdaptiveLearningEngine {
             reviewDueNodes = reviewDue,
             pillarScores = pillarScores,
             overallReadinessPercent = overall,
-            headlineGuidance = headline
+            headlineGuidance = headline,
+            frontierMasteryPercent = frontierPct
         )
     }
 
