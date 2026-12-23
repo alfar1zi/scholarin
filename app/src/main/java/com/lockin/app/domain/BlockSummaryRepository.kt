@@ -691,6 +691,33 @@ object BlockSummaryRepository {
                     )
                 )
             )
+        ),
+        "jp_mext_n5_n4" to BlockSummaryGuide(
+            nodeId = "jp_mext_n5_n4",
+            blockTitle = "Bahasa Jepang Dasar MEXT (JLPT N5-N4)",
+            overviewWhyItMatters = "Panduan resmi MEXT 2027 mewajibkan ujian Bahasa Jepang di samping Matematika B, Fisika, dan Inggris. Menguasai pola partikel SOV dan konjugasi dasar memberi keunggulan nyata.",
+            subTopics = listOf(
+                SummarySubTopic(
+                    id = "jp_particles",
+                    title = "Partikel Inti (wa, ga, wo, ni, de, no, kara-made) & Konjugasi -masu / -te",
+                    examTags = "MEXT Gakubu · MEXT KOSEN · JLPT N5-N4",
+                    firstPrincipleWhy = "Bahasa Jepang berpola Subjek-Objek-Predikat (SOV). Posisi kata bisa berpindah selama partikel di belakang kata benda mengunci perannya.",
+                    keyFormulas = listOf(
+                        "Objek langsung: [Benda] wo [Kata Kerja]  |  Lokasi aksi: [Tempat] de  |  Tujuan/Keberadaan: [Tempat] ni",
+                        "Objek kemampuan (wakarimasu / dekimasu): WAJIB pakai 'ga' (BUKAN 'wo')",
+                        "Konjugasi sopan: -masu (sekarang) -> -mashita (lampau) -> -masen (negatif)  |  Keinginan: [stem] + tai"
+                    ),
+                    classicTraps = listOf(
+                        "Memakai partikel 'wo' untuk wakarimasu/suki (seharusnya 'ga').",
+                        "Tertukar partikel 'ni' (tujuan/keberadaan diam) dengan 'de' (lokasi aksi aktif)."
+                    ),
+                    workedExampleQuestion = "Lengkapi: Kenkyuushitsu [___] robotto [___] tsukurimasu.",
+                    workedExampleSteps = listOf(
+                        "Langkah 1: Kenkyuushitsu (lab) adalah lokasi aksi aktif membuat -> pakai 'de'.",
+                        "Langkah 2: Robotto adalah objek langsung dari tsukurimasu -> pakai 'wo'."
+                    )
+                )
+            )
         )
     )
 }

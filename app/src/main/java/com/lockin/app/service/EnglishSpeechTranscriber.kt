@@ -32,6 +32,8 @@ class EnglishSpeechTranscriber(private val context: Context) {
     private var recognizer: SpeechRecognizer? = null
     @Volatile private var wantContinuousListening = false
     private var busyRetryCount = 0
+    private var silentRearmCount = 0
+    private val maxSilentRearms = 6
     private var restartRunnable: Runnable? = null
 
     private val _state = MutableStateFlow(
@@ -81,14 +83,25 @@ class EnglishSpeechTranscriber(private val context: Context) {
                         error == SpeechRecognizer.ERROR_NO_MATCH
                     if (wantContinuousListening && isTransientPause) {
                         commitLivePartialIfAny()
+                        silentRearmCount++
+                        if (silentRearmCount <= maxSilentRearms) {
+                            _state.value = _state.value.copy(
+                                isListening = true,
+                                statusNote = "Menunggu kalimat lanjutanmu... (ambil napas, lanjutkan)"
+                            )
+                            scheduleRearm(320L)
+                            return
+                        }
+                        // Cap silent retries to prevent infinite mic beep loop & battery drain
+                        wantContinuousListening = false
                         _state.value = _state.value.copy(
-                            isListening = true,
-                            statusNote = "Menunggu kalimat lanjutanmu... (ambil napas, lanjutkan)"
+                            isListening = false,
+                            statusNote = "Tidak ada ucapan terdeteksi cukup lama. Tekan Transkrip lagi saat siap berbicara."
                         )
-                        scheduleRearm(320L)
                         return
                     }
                     if (wantContinuousListening && error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
+                        commitLivePartialIfAny()
                         busyRetryCount++
                         if (busyRetryCount <= 4) {
                             _state.value = _state.value.copy(
@@ -117,6 +130,7 @@ class EnglishSpeechTranscriber(private val context: Context) {
                     _state.value = _state.value.copy(isListening = false, statusNote = msg)
                 }
                 override fun onResults(results: Bundle?) {
+                    silentRearmCount = 0
                     val best = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
                     val cur = _state.value
                     val addition = best.ifBlank { cur.livePartialText.trim() }

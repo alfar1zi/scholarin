@@ -205,16 +205,18 @@ object WidgetDataAggregator {
         attempts: List<PracticeAttemptEntity>,
         oralRecordings: List<OralDrillRecordingEntity>,
         settings: LockInSettings,
-        seedOffset: Long = 0L
+        seedOffset: Long = 0L,
+        mockExamSessions: List<com.lockin.app.data.local.MockExamSessionEntity>? = null
     ): QuizWidgetData {
         val plan = AdaptiveLearningEngine.computePlan(
             nowEpoch = nowEpoch,
             masteryNodes = masteryNodes,
             practiceAttempts = attempts,
             oralRecordings = oralRecordings,
-            mextEnabled = settings.mextTrackEnabled
+            mextEnabled = settings.mextTrackEnabled,
+            mockExamSessions = mockExamSessions
         )
-        val report = WeaknessAndAdaptiveEngine.analyze(oralRecordings, attempts, masteryNodes)
+        val report = WeaknessAndAdaptiveEngine.analyze(oralRecordings, attempts, masteryNodes, mockExamSessions)
 
         // Strictly pick ONLY unlocked STEM topics (never jump into locked Blok 4+)
         val unlockedStem = plan.skillStates.filter {
@@ -308,9 +310,14 @@ object WidgetDataAggregator {
                     sch.country.contains("Hungar", true) -> "HU"
                     sch.country.contains("Korea", true) -> "KR"
                     sch.country.contains("Jepang", true) || sch.country.contains("Japan", true) -> "JP"
-                    sch.country.contains("Roman", true) -> "RO"
+                    sch.country.contains("Roman", true) || sch.country.contains("Ruman", true) -> "RO"
                     sch.country.contains("Turk", true) || sch.country.contains("Tür", true) -> "TR"
                     sch.country.contains("Belanda", true) || sch.country.contains("Nether", true) -> "NL"
+                    sch.country.contains("Amerika", true) || sch.country.contains("USA", true) || sch.country.contains("United States", true) -> "US"
+                    sch.country.contains("Inggris", true) || sch.country.contains("UK", true) || sch.country.contains("United Kingdom", true) -> "UK"
+                    sch.country.contains("Singap", true) -> "SG"
+                    sch.country.contains("Swiss", true) || sch.country.contains("Switz", true) -> "CH"
+                    sch.country.contains("Jerman", true) || sch.country.contains("German", true) -> "DE"
                     else -> sch.country.take(2).uppercase()
                 }
 
@@ -352,7 +359,8 @@ object WidgetDataAggregator {
         oralRecordings: List<OralDrillRecordingEntity>,
         masteryNodes: List<MasteryNodeEntity>,
         schedules: List<StudyScheduleBlockEntity>,
-        settings: LockInSettings
+        settings: LockInSettings,
+        mockExamSessions: List<com.lockin.app.data.local.MockExamSessionEntity>? = null
     ): DailyVibeWidgetData {
         val zone = WibTimeConverter.WIB_ZONE
         val wibNow = ZonedDateTime.ofInstant(Instant.ofEpochMilli(nowEpoch), zone)
@@ -364,7 +372,8 @@ object WidgetDataAggregator {
             masteryNodes = masteryNodes,
             practiceAttempts = attempts,
             oralRecordings = oralRecordings,
-            mextEnabled = settings.mextTrackEnabled
+            mextEnabled = settings.mextTrackEnabled,
+            mockExamSessions = mockExamSessions
         )
 
         val todayMinutes = sessions

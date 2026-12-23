@@ -58,8 +58,8 @@ data class SpeakingFullAudit(
 object SpeakingEvaluationEngine {
 
     private val spokenFillerPatterns = listOf(
-        "uh", "uhh", "um", "umm", "hmm", "hmmm", "erm", "eee", "ehh",
-        "like", "basically", "actually", "you know", "i mean", "sort of", "kind of"
+        "uh", "uhh", "uhm", "uhmm", "um", "umm", "hmm", "hmmm", "erm", "ee", "eee", "eh", "ehh",
+        "basically", "actually", "you know", "i mean", "sort of", "kind of"
     )
 
     private val spokenTransitions = listOf(
@@ -105,7 +105,7 @@ object SpeakingEvaluationEngine {
             promptKeywords.filter { kw -> Regex("\\b${Regex.escape(kw)}\\w*\\b").containsMatchIn(lowerTx) }
         }
 
-        val isTooShort = durationSeconds < 6 || dsp.activeSpeechSeconds < 4.5 || dsp.suggestedRating == "TOO_SHORT"
+        val isTooShort = !dsp.speechDetected || durationSeconds < 6 || dsp.activeSpeechSeconds < 4.5 || dsp.suggestedRating == "TOO_SHORT"
 
         // Verify Oral Math final answer strictly when transcript & expectedNumericAnswer are provided.
         // Require the value to appear in the final half or right after a conclusion cue (never falsely credit prompt echoes or wrong numbers).
@@ -115,7 +115,7 @@ object SpeakingEvaluationEngine {
             val tol = maxOf(0.05, kotlin.math.abs(expectedNumericAnswer) * 0.02)
             val parsedTail = AnswerEvaluator.parseMathNumber(cleanTx)
             val tailMatches = parsedTail != null && kotlin.math.abs(parsedTail - expectedNumericAnswer) <= tol
-            val exprTokenRegex = Regex("(?:sqrt|sin|cos|tan|ln|log|abs)\\([^)]+\\)|-?\\d+(?:\\.\\d+)?(?:/\\d+)?")
+            val exprTokenRegex = Regex("(?:sqrt|sin|cos|tan|ln|log|abs)\\([^)]+\\)|\\(-?\\d+(?:\\.\\d+)?\\)\\^\\d+|-?\\d+(?:\\.\\d+)?(?:/\\d+)?")
             val tailHalf = normalizedTx.substring((normalizedTx.length / 2).coerceAtMost(normalizedTx.length))
             val tailNumberMatches = exprTokenRegex.findAll(tailHalf).any { m ->
                 val v = AnswerEvaluator.parseMathNumber(m.value)
@@ -412,7 +412,7 @@ object SpeakingEvaluationEngine {
         val oralMathStepChecks = if (expectedNumericAnswer != null || solutionSteps.isNotEmpty()) {
             val hasGiven = txWordCount > 0 && Regex("\\b(given|known|we have|start with|problem|equation|function|mass|velocity|matrix|domain|let)\\b").containsMatchIn(lowerTx)
             val hasFormula = txWordCount > 0 && Regex("\\b(formula|rule|theorem|identity|law|derivative|integral|quadratic|discriminant|vieta|pythagorean|sine|cosine|conservation|ohm|kirchhoff|factor|substitute|apply|divide|multiply|differentiate)\\b").containsMatchIn(lowerTx)
-            val hasStep = txWordCount > 0 && (Regex("\\b(substitut|simplif|cancel|step|first|next|then|get|becomes|gives|equals|so we)\\b").containsMatchIn(lowerTx) && Regex("\\d").containsMatchIn(AnswerEvaluator.spokenMathToSymbolic(cleanTx)))
+            val hasStep = txWordCount > 0 && (Regex("\\b(substitut\\w*|simplif\\w*|cancel\\w*|step|first|next|then|get|becomes|gives|equals|so we)\\b").containsMatchIn(lowerTx) && Regex("\\d").containsMatchIn(AnswerEvaluator.spokenMathToSymbolic(cleanTx)))
             val hasCheck = txWordCount > 0 && Regex("\\b(check|verify|confirm|unit|positive|negative|domain|valid|reasonable|meter|second|joule|radian|degree|therefore|conclude)\\b").containsMatchIn(lowerTx)
             listOf(
                 OralMathStepCheck("1. Data Diketahui / Syarat", hasGiven, if (hasGiven) "Menyebutkan premis/nilai awal soal." else "Belum membuka dengan data/syarat yang diketahui ('Given that...')."),

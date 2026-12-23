@@ -65,13 +65,18 @@ fun ScholarshipMockExamDialog(
         initialBlueprintId?.let { PromotionExamEngine.parsePromotionBlueprint(it) }
     }
     var selectedBlueprintId by remember { mutableStateOf(initialBlueprintId ?: ScholarshipExamBlueprintEngine.blueprints.first().id) }
-    val activeBlueprint: ScholarshipExamBlueprint = remember(selectedBlueprintId, promoParsed) {
-        if (promoParsed != null && selectedBlueprintId == initialBlueprintId) {
+    val promoBlueprint: ScholarshipExamBlueprint? = remember(promoParsed) {
+        promoParsed?.let {
             PromotionExamEngine.buildBlueprint(
-                nodeId = promoParsed.first,
-                nodeTitle = nodeTitleResolver(promoParsed.first),
-                targetLevel = promoParsed.second
+                nodeId = it.first,
+                nodeTitle = nodeTitleResolver(it.first),
+                targetLevel = it.second
             )
+        }
+    }
+    val activeBlueprint: ScholarshipExamBlueprint = remember(selectedBlueprintId, promoBlueprint) {
+        if (promoBlueprint != null && selectedBlueprintId == promoBlueprint.id) {
+            promoBlueprint
         } else {
             ScholarshipExamBlueprintEngine.blueprintForId(selectedBlueprintId)
         }
@@ -88,7 +93,8 @@ fun ScholarshipMockExamDialog(
     var finalReport by remember { mutableStateOf<MockExamForensicReport?>(null) }
     var showFinishConfirm by remember { mutableStateOf(false) }
 
-    LaunchedEffect(phase, currentIndex) {
+    // Key ONLY on phase (not currentIndex!) so switching questions NEVER resets the 1s tick
+    LaunchedEffect(phase) {
         if (phase == 1) {
             while (phase == 1) {
                 delay(1000L)
@@ -98,6 +104,7 @@ fun ScholarshipMockExamDialog(
                     perQuestionSec[qIdx] = (perQuestionSec[qIdx] ?: 0) + 1
                 }
                 if (totalElapsedSec >= activeBlueprint.durationMinutes * 60 && finalReport == null) {
+                    showFinishConfirm = false
                     val rep = ScholarshipExamBlueprintEngine.gradeMockExam(
                         blueprint = activeBlueprint,
                         items = questions,
@@ -115,7 +122,7 @@ fun ScholarshipMockExamDialog(
 
     Dialog(
         onDismissRequest = { if (phase != 1) onDismiss() else showFinishConfirm = true },
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = phase != 1)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false, dismissOnBackPress = phase != 1)
     ) {
         Box(
             modifier = Modifier
@@ -159,8 +166,8 @@ fun ScholarshipMockExamDialog(
 
                 when (phase) {
                     0 -> {
-                        val availableBlueprints = remember(promoParsed, activeBlueprint) {
-                            if (promoParsed != null) listOf(activeBlueprint) + ScholarshipExamBlueprintEngine.blueprints
+                        val availableBlueprints = remember(promoBlueprint) {
+                            if (promoBlueprint != null) listOf(promoBlueprint) + ScholarshipExamBlueprintEngine.blueprints
                             else ScholarshipExamBlueprintEngine.blueprints
                         }
                         Text(
@@ -422,6 +429,7 @@ fun ScholarshipMockExamDialog(
                 TextButton(
                     onClick = {
                         showFinishConfirm = false
+                        if (finalReport != null) return@TextButton
                         val rep = ScholarshipExamBlueprintEngine.gradeMockExam(
                             blueprint = activeBlueprint,
                             items = questions,

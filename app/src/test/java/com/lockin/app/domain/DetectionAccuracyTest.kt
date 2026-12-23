@@ -400,7 +400,13 @@ class DetectionAccuracyTest {
         assertEquals("math_b1_algebra", gatedPlan.topFocusNode?.nodeId)
 
         // 2. Strong recent mastery grows BKT > 75%, and after 15 days idle triggers Spaced Review
-        val strongOld = listOf(
+        // Clear Blok 1 Lv 1 first so Physics prerequisite is legitimately unlocked
+        val algCleared = listOf(
+            PracticeAttemptEntity("alg1", "math_b1_algebra", "Aljabar", "FOUNDATION", true, 30, "LANCAR", 0, 0, 2, "", "", now - 20 * dayMs),
+            PracticeAttemptEntity("alg2", "math_b1_algebra", "Aljabar", "FOUNDATION", true, 28, "LANCAR", 0, 0, 2, "", "", now - 19 * dayMs),
+            PracticeAttemptEntity("alg3", "math_b1_algebra", "Aljabar", "FOUNDATION", true, 25, "LANCAR", 0, 0, 2, "", "", now - 18 * dayMs)
+        )
+        val strongOld = algCleared + listOf(
             PracticeAttemptEntity("s1", "phys_mext_core", "Fisika", "STANDARD", true, 30, "LANCAR", 0, 0, 2, "", "", now - 17 * dayMs),
             PracticeAttemptEntity("s2", "phys_mext_core", "Fisika", "STANDARD", true, 28, "LANCAR", 0, 0, 2, "", "", now - 16 * dayMs),
             PracticeAttemptEntity("s3", "phys_mext_core", "Fisika", "STANDARD", true, 25, "LANCAR", 0, 0, 2, "", "", now - 15 * dayMs)

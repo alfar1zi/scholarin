@@ -70,7 +70,7 @@ class WibAndWeaknessTest {
     @Test
     fun weaknessEngineDetectsRecurringPatternsAndAdaptsDifficulty() {
         val nodes = listOf(
-            MasteryNodeEntity("math_b1_algebra", "MATH", "SCHOLARSHIP", 1, "Aljabar", "", 20, 2, 120, 15, "LEARNED", "", "[]"),
+            MasteryNodeEntity("math_b1_algebra", "MATH", "SCHOLARSHIP", 1, "Aljabar", "", 20, 20, 120, 120, "PROVEN", "", "[]"),
             MasteryNodeEntity("math_b4_calculus", "MATH", "SCHOLARSHIP", 4, "Kalkulus", "", 20, 0, 120, 0, "UNSTARTED", "", "[]")
         )
         val attempts = listOf(

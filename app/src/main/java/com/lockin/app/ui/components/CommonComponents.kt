@@ -519,15 +519,16 @@ fun IosInsetGroup(
                 shape = shape
             )
             .drawWithContent {
-                drawContent()
+                // Draw subtle specular glass sheen BEHIND content so top rows NEVER get washed out!
                 drawRoundRect(
                     brush = Brush.verticalGradient(
-                        colors = listOf(Color.White.copy(alpha = 0.55f), Color.Transparent),
+                        colors = listOf(Color.White.copy(alpha = 0.36f), Color.Transparent),
                         startY = 0f,
                         endY = size.height * 0.22f
                     ),
                     cornerRadius = CornerRadius(22.dp.toPx(), 22.dp.toPx())
                 )
+                drawContent()
             },
         content = content
     )
@@ -891,15 +892,16 @@ fun BentoTile(
                 shape = shape
             )
             .drawWithContent {
-                drawContent()
+                // Draw glass specular sheen BEHIND card text for crisp WCAG AAA readability
                 drawRoundRect(
                     brush = Brush.verticalGradient(
-                        colors = listOf(Color.White.copy(alpha = 0.55f), Color.Transparent),
+                        colors = listOf(Color.White.copy(alpha = 0.36f), Color.Transparent),
                         startY = 0f,
                         endY = size.height * 0.28f
                     ),
                     cornerRadius = CornerRadius(cornerRadius.toPx(), cornerRadius.toPx())
                 )
+                drawContent()
             }
             .then(
                 if (onClick != null) {

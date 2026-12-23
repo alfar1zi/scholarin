@@ -82,6 +82,7 @@ class FlashQuizWidgetProvider : AppWidgetProvider() {
             val nodes = runCatching { deps.db.masteryDao().getAllOnce() }.getOrDefault(emptyList())
             val attempts = runCatching { deps.db.practiceAttemptDao().getAllOnce() }.getOrDefault(emptyList())
             val oral = runCatching { deps.db.oralRecordingDao().getAllOnce() }.getOrDefault(emptyList())
+            val mocks = runCatching { deps.db.mockExamDao().getAllOnce() }.getOrDefault(emptyList())
 
             for (id in appWidgetIds) {
                 val seedOffset = ScholarinWidgetPrefs.getQuizSeedOffset(context, id)
@@ -93,7 +94,8 @@ class FlashQuizWidgetProvider : AppWidgetProvider() {
                     attempts = attempts,
                     oralRecordings = oral,
                     settings = settings,
-                    seedOffset = seedOffset
+                    seedOffset = seedOffset,
+                    mockExamSessions = mocks
                 )
 
                 val mood = if (data.isSpacedReview) WidgetMascotMood.WARMING_UP else WidgetMascotMood.LOCKED_IN

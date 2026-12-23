@@ -96,8 +96,11 @@ fun TodayScreen(
         "${dayOfWeekLabel(todayDow)}, $monthShort"
     }
     val todaySchedules = state.recommendedTodaySchedule
-    val eligibleList = state.evaluatedScholarships.filter { it.isEligibleNow }
-    val nearest = eligibleList.firstOrNull() ?: state.evaluatedScholarships.firstOrNull()
+    val activeScholarships = state.evaluatedScholarships.filter { it.daysRemaining >= 0 }
+    val eligibleList = activeScholarships.filter { it.isEligibleNow }
+    val nearest = eligibleList.minByOrNull { it.daysRemaining }
+        ?: activeScholarships.minByOrNull { it.daysRemaining }
+        ?: state.evaluatedScholarships.firstOrNull()
     val activeScheduleNow = remember(state.schedules, nowEpoch / 60_000L) {
         AppBlockerRuleEvaluator.findActiveStudyBlock(state.schedules, wibNow)
     }
@@ -918,7 +921,10 @@ fun TodayScreen(
                                                 .border(0.75.dp, if (chosen) LockInColors.Accent else LockInColors.Hairline, RoundedCornerShape(8.dp))
                                                 .clickable {
                                                     updateDraft(draftBlocks.mapIndexed { i, b ->
-                                                        if (i == idx) b.copy(startMinuteOfDay = mins) else b
+                                                        if (i == idx) {
+                                                            val maxStart = (24 * 60 - b.durationMinutes).coerceAtLeast(0)
+                                                            b.copy(startMinuteOfDay = mins.coerceAtMost(maxStart))
+                                                        } else b
                                                     })
                                                 }
                                                 .padding(vertical = 6.dp),
@@ -950,11 +956,21 @@ fun TodayScreen(
 
                 LiquidGlassPrimaryButton(
                     onClick = {
-                        vm.saveScheduleTimesForDay(
-                            dayOfWeek = targetDow,
-                            updatedBlocks = draftBlocks,
-                            markPlannedDateIso = if (plannerDayTab == 1) tomorrowIso else null
-                        )
+                        // Persist BOTH today & tomorrow drafts if edited, not just active tab
+                        draftByDow.forEach { (dowKey, blocksForDow) ->
+                            vm.saveScheduleTimesForDay(
+                                dayOfWeek = dowKey,
+                                updatedBlocks = blocksForDow,
+                                markPlannedDateIso = if (dowKey == tomorrowDow) tomorrowIso else null
+                            )
+                        }
+                        if (targetDow !in draftByDow) {
+                            vm.saveScheduleTimesForDay(
+                                dayOfWeek = targetDow,
+                                updatedBlocks = draftBlocks,
+                                markPlannedDateIso = if (plannerDayTab == 1) tomorrowIso else null
+                            )
+                        }
                         showSchedulePlannerSheet = false
                     },
                     enabled = !hasOverlap,

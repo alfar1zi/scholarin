@@ -47,8 +47,11 @@ object DynamicProfileEvaluator {
 
         val ieltsScores = buildList {
             achievements.filter { it.category == "LANGUAGE_IELTS" }.forEach { add(it.extractedScore) }
-            uploadedDocs.filter { it.category == "LANGUAGE" && it.extractedScore != null && it.extractedScore <= 9.0 }
-                .forEach { add(it.extractedScore!!) }
+            uploadedDocs.filter { doc ->
+                val meta = "${doc.title} ${doc.verificationNote}".lowercase()
+                val isOtherLang = meta.contains("topik") || meta.contains("jlpt") || meta.contains("toeic") || meta.contains("toefl")
+                doc.category == "LANGUAGE" && !isOtherLang && doc.extractedScore != null && doc.extractedScore in 4.0..9.0
+            }.forEach { add(it.extractedScore!!) }
         }
         val maxIelts = ieltsScores.maxOrNull() ?: 0.0
 
@@ -105,8 +108,19 @@ object DynamicProfileEvaluator {
                 val meta = "${ach.title} ${ach.verificationSummary}".lowercase()
                 val mentionsOld2025 = meta.contains("2025") || meta.contains("2024")
                 val mentionsRenewed = Regex("\\b(202[6-9]|203\\d|retake|baru|renewed)\\b").containsMatchIn(meta)
-                !mentionsOld2025 && (mentionsRenewed || ach.extractedScore >= 6.0)
+                !mentionsOld2025 && mentionsRenewed
             }
+        } || documents.any { doc ->
+            doc.category == "LANGUAGE" &&
+                !doc.localFileUri.isNullOrBlank() &&
+                (doc.status == "READY" || doc.status == "SUBMITTED") &&
+                run {
+                    val meta = "${doc.title} ${doc.verificationNote}".lowercase()
+                    val isIelts = meta.contains("ielts") && !meta.contains("topik") && !meta.contains("jlpt")
+                    val mentionsOld2025 = meta.contains("2025") || meta.contains("2024")
+                    val mentionsRenewed = Regex("\\b(202[6-9]|203\\d|retake|baru|renewed)\\b").containsMatchIn(meta)
+                    isIelts && !mentionsOld2025 && mentionsRenewed
+                }
         }
         val ieltsExpired = profile.verifiedIelts > 0.0 && !hasFreshIeltsAchievement && nowEpoch > BASELINE_IELTS_EXPIRY_EPOCH
         val effectiveIelts = if (ieltsExpired) 0.0 else profile.verifiedIelts
@@ -136,7 +150,7 @@ object DynamicProfileEvaluator {
 
             // Verified applicant 5-semester baseline avg is 89.2 (90.0 if final diploma transcript verified in Vault)
             val hasVerifiedDiploma = documents.any {
-                it.category == "ACADEMIC" &&
+                (it.category == "ACADEMIC" || it.category == "LEGAL") &&
                     (it.title.contains("ijazah", ignoreCase = true) || it.title.contains("diploma", ignoreCase = true)) &&
                     !it.localFileUri.isNullOrBlank() && (it.status == "READY" || it.status == "SUBMITTED")
             }

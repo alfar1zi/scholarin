@@ -100,6 +100,7 @@ private fun universityLogoRes(id: String): Int? = when (id) {
     "turkiye_burslari" -> R.drawable.logo_ytb
     "romania_gov" -> R.drawable.logo_romania
     "mext_kosen" -> R.drawable.logo_mext
+    "mext_senshu" -> R.drawable.logo_mext
     "gks_uic_ajou" -> R.drawable.logo_ajou
     "gks_embassy" -> R.drawable.logo_gks
     "kaist_regular" -> R.drawable.logo_kaist
@@ -169,6 +170,7 @@ fun ScholarshipsScreen(
 
     LaunchedEffect(schTabReq) {
         val t = schTabReq ?: return@LaunchedEffect
+        selectedScholarshipId = null
         activeTab = t.coerceIn(0, 3)
         vm.clearScholarshipTab()
     }

@@ -3,6 +3,11 @@ package com.lockin.app.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -58,7 +63,7 @@ fun ProjectTutorialDialog(
 ) {
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
         Box(
             modifier = Modifier
@@ -162,20 +167,43 @@ fun ProjectTutorialDialog(
                                     )
                                 }
 
+                                val clipboard = LocalClipboardManager.current
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(Color(0xFF1F2621))
                                         .padding(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Text("Blueprint Kode (Starter)", style = MaterialTheme.typography.labelSmall, color = Color(0xFFA7C4B5), fontWeight = FontWeight.SemiBold)
-                                    Text(
-                                        text = step.codeBlueprint,
-                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                        color = Color(0xFFEAEFE9)
-                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("Blueprint Kode (Starter)", style = MaterialTheme.typography.labelSmall, color = Color(0xFFA7C4B5), fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            text = "Salin Kode",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color(0xFFEAEFE9),
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(Color(0xFF33433A))
+                                                .clickable { clipboard.setText(AnnotatedString(step.codeBlueprint)) }
+                                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                    SelectionContainer {
+                                        Box(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                                            Text(
+                                                text = step.codeBlueprint,
+                                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                                color = Color(0xFFEAEFE9),
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
                                 }
 
                                 Column(
@@ -185,11 +213,11 @@ fun ProjectTutorialDialog(
                                         .background(LockInColors.GoodBg)
                                         .padding(9.dp)
                                 ) {
-                                    Text(
-                                        "Target Verifikasi: ${step.verificationMetric}",
+                                    MathRichText(
+                                        text = "Target Verifikasi: ${step.verificationMetric}",
+                                        symbolMode = symbolMode,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = LockInColors.Good,
-                                        fontWeight = FontWeight.SemiBold
+                                        color = LockInColors.Good
                                     )
                                 }
 
@@ -200,8 +228,9 @@ fun ProjectTutorialDialog(
                                         .background(LockInColors.UrgentBg)
                                         .padding(9.dp)
                                 ) {
-                                    Text(
-                                        "Jebakan Debugging: ${step.commonBugFix}",
+                                    MathRichText(
+                                        text = "Jebakan Debugging: ${step.commonBugFix}",
+                                        symbolMode = symbolMode,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = LockInColors.Urgent
                                     )

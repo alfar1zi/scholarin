@@ -69,8 +69,12 @@ import com.lockin.app.domain.AcademicWritingEvaluator
 import com.lockin.app.domain.AppBlockerRuleEvaluator
 import com.lockin.app.domain.LearnerConfidence
 import com.lockin.app.domain.MasteryLevel
+import com.lockin.app.domain.PatternChunkEvaluation
+import com.lockin.app.domain.PatternLearningEngine
 import com.lockin.app.domain.PracticeAndPromptGenerator
 import com.lockin.app.domain.PracticeProblem
+import com.lockin.app.domain.PromotionExamEngine
+import com.lockin.app.domain.ResearchEngineeringProblemGenerator
 import com.lockin.app.domain.WibTimeConverter
 import com.lockin.app.ui.MainUiState
 import com.lockin.app.ui.MainViewModel
@@ -88,12 +92,16 @@ import com.lockin.app.ui.components.LiquidGlassPrimaryButton
 import com.lockin.app.ui.components.MathModeTogglePill
 import com.lockin.app.ui.components.MathRichText
 import com.lockin.app.ui.components.OpalFocusOrb
+import com.lockin.app.ui.components.PatternChunkAuditCard
+import com.lockin.app.ui.components.PatternChunkStrip
+import com.lockin.app.ui.components.PatternRecipeCard
 import com.lockin.app.ui.components.PhosphorIcon
 import com.lockin.app.ui.components.QuietSubTabRow
 import com.lockin.app.ui.components.ScratchpadAnalysisResult
 import com.lockin.app.ui.components.ScholarshipMockExamDialog
 import com.lockin.app.ui.components.SegmentedPillBar
 import com.lockin.app.ui.components.StatusPill
+import com.lockin.app.ui.components.StemMicroCheckpointsCard
 import com.lockin.app.ui.components.SubjectDotLabel
 import com.lockin.app.ui.components.warmSageSwitchColors
 import com.lockin.app.ui.theme.LockInColors
@@ -151,7 +159,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
     var seenInterviewIds by remember { mutableStateOf(setOf<String>()) }
     var seenIeltsIds by remember { mutableStateOf(setOf<String>()) }
     var currentOralMath by remember {
-        mutableStateOf(PracticeAndPromptGenerator.generateMathOrPhysicsProblem("math_b1_algebra"))
+        mutableStateOf(PracticeAndPromptGenerator.generateMathOrPhysicsProblem("math_b1_algebra", forcedLevel = 1))
     }
     var currentIeltsSpeaking by remember {
         mutableStateOf(PracticeAndPromptGenerator.nextIeltsSpeakingPrompt(emptySet()))
@@ -175,16 +183,20 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
     var pinnedSeed by remember { mutableStateOf<Long?>(null) }
     var pinnedLevel by remember { mutableStateOf<Int?>(null) }
     val resolvedQuizNodeId = remember(quizNodeId, state.adaptivePlan.skillStates) {
-        val unlockedStem = state.adaptivePlan.skillStates.filter {
-            it.prerequisitesMet && it.pillar in setOf("MATH", "PHYSICS")
+        val practiceablePillars = setOf(
+            "MATH", "PHYSICS", "JAPANESE",
+            "ADV_MATH", "FRONTIER_PHYSICS", "CONTROL_ROBOTICS", "PERCEPTION_CV", "PERCEPTION_AI_RESEARCH"
+        )
+        val unlockedPractice = state.adaptivePlan.skillStates.filter {
+            it.prerequisitesMet && it.pillar in practiceablePillars
         }
-        if (quizNodeId != "ADAPTIVE" && unlockedStem.any { it.nodeId == quizNodeId }) {
+        if (quizNodeId != "ADAPTIVE" && unlockedPractice.any { it.nodeId == quizNodeId }) {
             quizNodeId
         } else {
             val topStem = state.adaptivePlan.topFocusNode?.takeIf {
-                it.prerequisitesMet && it.pillar in setOf("MATH", "PHYSICS")
+                it.prerequisitesMet && it.pillar in practiceablePillars
             }
-            topStem?.nodeId ?: unlockedStem.firstOrNull()?.nodeId ?: "math_b1_algebra"
+            topStem?.nodeId ?: unlockedPractice.firstOrNull()?.nodeId ?: "math_b1_algebra"
         }
     }
     val activeQuizSkill = bktById[resolvedQuizNodeId]
@@ -219,19 +231,30 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
         }
     }
     val currentQuiz = activeQuiz
-    var quizStartedAtMs by remember(quizNonce) { mutableLongStateOf(System.currentTimeMillis()) }
-    var elapsedQuizSec by remember(quizNonce) { mutableIntStateOf(0) }
-    var quizAnswerInput by remember(quizNonce) { mutableStateOf("") }
+    var quizStartedAtMs by remember(currentQuiz.id) { mutableLongStateOf(System.currentTimeMillis()) }
+    var elapsedQuizSec by remember(currentQuiz.id) { mutableIntStateOf(0) }
+    var quizAnswerInput by remember(currentQuiz.id) { mutableStateOf("") }
     var showSolutionSheet by remember { mutableStateOf(false) }
     var showHintSheet by remember { mutableStateOf(false) }
     var showQuizTopicSheet by remember { mutableStateOf(false) }
     var activeMockBlueprintId by remember { mutableStateOf<String?>(null) }
     var showWritingResetDialog by remember { mutableStateOf(false) }
-    var quizConfidence by remember(quizNonce) { mutableStateOf(LearnerConfidence.CONFIDENT) }
+    var quizConfidence by remember(currentQuiz.id) { mutableStateOf(LearnerConfidence.CONFIDENT) }
     // Hint counter ALWAYS starts cleanly at 0/3 for every new, reset, or changed problem!
-    var hintLevel by remember(quizNonce) { mutableIntStateOf(0) }
-    var lastCanvasResult by remember(quizNonce) { mutableStateOf<ScratchpadAnalysisResult?>(null) }
+    var hintLevel by remember(currentQuiz.id) { mutableIntStateOf(0) }
+    var lastCanvasResult by remember(currentQuiz.id) { mutableStateOf<ScratchpadAnalysisResult?>(null) }
     var lastSubmittedSpeakingTx by remember { mutableStateOf("") }
+    // Pattern-Based Chunked Learning UI states across STEM, Speaking, and Writing
+    val patternById = remember(state.patternProfile) {
+        state.patternProfile.chunkStates.associateBy { it.chunkId }
+    }
+    var stemScaffoldMode by rememberSaveable { mutableIntStateOf(0) } // 0: Bertahap (Pola), 1: Langsung
+    var speakingChunkMode by rememberSaveable { mutableIntStateOf(0) } // 0: Per Bagian (Pola), 1: Full Speech
+    var selectedSpeakingChunkId by rememberSaveable { mutableStateOf("") }
+    var lastSpeakingChunkEval by remember { mutableStateOf<PatternChunkEvaluation?>(null) }
+    var writingChunkMode by rememberSaveable { mutableIntStateOf(0) } // 0: Per Paragraf (Pola), 1: Esai Penuh
+    var selectedWritingChunkId by rememberSaveable { mutableStateOf("") }
+    var lastWritingChunkEval by remember { mutableStateOf<PatternChunkEvaluation?>(null) }
 
     fun advanceToFreshQuiz(nextNodeId: String? = null, nextLevel: Int? = null, exactSeed: Long? = null) {
         if (nextNodeId != null) quizNodeId = nextNodeId
@@ -496,7 +519,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                         if (pomodoroPhaseIdx == 0) {
                             SegmentedPillBar(
                                 options = listOf("15m", "25m", "50m", "90m"),
-                                selectedIndex = listOf(15, 25, 50, 90).indexOf(selectedMinutes).coerceAtLeast(2),
+                                selectedIndex = listOf(15, 25, 50, 90).indexOf(selectedMinutes).coerceAtLeast(0),
                                 onSelect = { idx -> selectedMinutes = listOf(15, 25, 50, 90)[idx] }
                             )
                             IosInsetGroup {
@@ -624,26 +647,80 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                 }
             }
         } else if (selectedTab == 1) {
-            // TAB 1: MINIMALIST SPEAKING STUDIO (Guides, ASR, and 8-Factor Audit open in clean sheets)
+            // TAB 1: SPEAKING STUDIO WITH PATTERN-FIRST CHUNKED DRILLS & FULL SPEECH INTEGRATION
             item {
-                QuietSubTabRow(
-                    options = listOf("Oral STEM", "IELTS", "Interview"),
-                    selectedIndex = oralMode,
-                    onSelect = {
-                        if (it != oralMode) {
-                            vm.clearEnglishTranscript()
-                            oralMode = it
-                        }
-                    }
+                val spTrackKey = PatternLearningEngine.speakingTrackKeyForUi(
+                    oralMode = oralMode,
+                    ieltsPart = if (oralMode == 1) currentIeltsSpeaking.part else null
                 )
+                val spReadyFull = state.patternProfile.readyForFullSpeakingTrack[spTrackKey] == true
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    QuietSubTabRow(
+                        options = listOf("Oral STEM", "IELTS", "Interview"),
+                        selectedIndex = oralMode,
+                        onSelect = {
+                            if (it != oralMode) {
+                                vm.clearEnglishTranscript()
+                                lastSpeakingChunkEval = null
+                                oralMode = it
+                            }
+                        }
+                    )
+                    SegmentedPillBar(
+                        options = listOf(
+                            "Per Bagian (Pola)",
+                            if (spReadyFull) "Full Speech ✓" else "Full Speech"
+                        ),
+                        selectedIndex = speakingChunkMode,
+                        onSelect = {
+                            speakingChunkMode = it
+                            lastSpeakingChunkEval = null
+                        }
+                    )
+                }
             }
 
             item {
+                val spTrackKey = PatternLearningEngine.speakingTrackKeyForUi(
+                    oralMode = oralMode,
+                    ieltsPart = if (oralMode == 1) currentIeltsSpeaking.part else null
+                )
+                val spChunks = remember(spTrackKey) { PatternLearningEngine.speakingChunksForTrack(spTrackKey) }
+                val activeSpChunk = spChunks.firstOrNull { it.chunkId == selectedSpeakingChunkId } ?: spChunks.first()
+
                 BentoTile(accentGlow = if (isRecording) LockInColors.Urgent else null) {
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         SubjectDotLabel(label = activeOralSubLabel, dotColor = LockInColors.Accent)
 
-                        Text(activeOralPromptText, style = MaterialTheme.typography.titleLarge, color = LockInColors.Ink)
+                        MathRichText(
+                            text = activeOralPromptText,
+                            symbolMode = state.settings.mathSymbolMode,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = LockInColors.Ink
+                        )
+
+                        if (speakingChunkMode == 0 && spChunks.isNotEmpty()) {
+                            PatternChunkStrip(
+                                chunks = spChunks,
+                                selectedChunkId = activeSpChunk.chunkId,
+                                masteryById = patternById,
+                                onSelect = {
+                                    selectedSpeakingChunkId = it.chunkId
+                                    lastSpeakingChunkEval = null
+                                },
+                                onJumpWeakest = {
+                                    val weak = spChunks.minByOrNull { patternById[it.chunkId]?.masteryPercent ?: 0 }
+                                    if (weak != null) {
+                                        selectedSpeakingChunkId = weak.chunkId
+                                        lastSpeakingChunkEval = null
+                                    }
+                                }
+                            )
+                            PatternRecipeCard(
+                                chunk = activeSpChunk,
+                                masteryState = patternById[activeSpChunk.chunkId]
+                            )
+                        }
 
                         // Consistent labeled utility chips (clear disclosure chevron for sheets)
                         Row(
@@ -672,13 +749,18 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                                 active = false,
                                 onClick = {
                                     vm.clearEnglishTranscript()
+                                    lastSpeakingChunkEval = null
                                     when (oralMode) {
                                         0 -> {
-                                            val stemIds = listOf(
-                                                "math_b1_algebra", "math_b2_functions", "math_b3_trig",
-                                                "math_b4_calculus", "math_b7_matrices_vectors", "phys_mext_core"
+                                            val unlockedStem = state.adaptivePlan.skillStates
+                                                .filter { it.prerequisitesMet && it.pillar in setOf("MATH", "PHYSICS") }
+                                            val pickSkill = unlockedStem.randomOrNull()
+                                            val targetId = pickSkill?.nodeId ?: "math_b1_algebra"
+                                            val targetLvl = (pickSkill?.recommendedLevel ?: 1).coerceIn(1, (pickSkill?.unlockedLevel ?: 1).coerceIn(1, 4))
+                                            currentOralMath = PracticeAndPromptGenerator.generateMathOrPhysicsProblem(
+                                                nodeId = targetId,
+                                                forcedLevel = targetLvl
                                             )
-                                            currentOralMath = PracticeAndPromptGenerator.generateMathOrPhysicsProblem(stemIds.random())
                                         }
                                         1 -> {
                                             val nextSeen = seenIeltsIds + currentIeltsSpeaking.id
@@ -745,8 +827,16 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                                 )
                                 StatusPill(
                                     text = oralMeter.liveSignalLabel,
-                                    fg = if (oralMeter.liveSignalLabel == "TERDENGAR ✓") LockInColors.Good else LockInColors.Urgent,
-                                    bg = if (oralMeter.liveSignalLabel == "TERDENGAR ✓") LockInColors.GoodBg else LockInColors.UrgentBg
+                                    fg = when (oralMeter.liveSignalLabel) {
+                                        "TERDENGAR ✓" -> LockInColors.Good
+                                        "MENDENGARKAN" -> LockInColors.ShortBreak
+                                        else -> LockInColors.Urgent
+                                    },
+                                    bg = when (oralMeter.liveSignalLabel) {
+                                        "TERDENGAR ✓" -> LockInColors.GoodBg
+                                        "MENDENGARKAN" -> LockInColors.ShortBreakBg
+                                        else -> LockInColors.UrgentBg
+                                    }
                                 )
                             }
                         }
@@ -793,6 +883,44 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                                 PhosphorIcon(if (isRecording) R.drawable.ic_stop else R.drawable.ic_mic, tint = labelInk, size = 16.dp)
                                 Spacer(Modifier.width(8.dp))
                                 Text(if (isRecording) "Selesai Rekam" else "Mulai Rekam", color = labelInk, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+
+                        // Dedicated Chunk Audit action when practicing Speaking piece-by-piece
+                        if (speakingChunkMode == 0 && !isRecording) {
+                            LiquidGlassButton(
+                                onClick = {
+                                    lastSpeakingChunkEval = vm.submitSpeakingChunk(
+                                        chunk = activeSpChunk,
+                                        promptText = activeOralPromptText,
+                                        transcript = transcriptState.finalTranscript
+                                    )
+                                },
+                                enabled = transcriptState.finalTranscript.isNotBlank(),
+                                compact = true,
+                                tint = LockInColors.AccentHi,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = if (transcriptState.finalTranscript.isNotBlank()) "Periksa Pola ${activeSpChunk.shortLabel}"
+                                    else "Isi/Rekam Transkrip dulu untuk Audit ${activeSpChunk.shortLabel}",
+                                    color = LockInColors.AccentHi,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            lastSpeakingChunkEval?.takeIf { it.chunkId == activeSpChunk.chunkId }?.let { spEv ->
+                                val curIdx = spChunks.indexOfFirst { it.chunkId == activeSpChunk.chunkId }
+                                PatternChunkAuditCard(
+                                    evaluation = spEv,
+                                    hasNextChunk = curIdx in 0 until spChunks.lastIndex,
+                                    onNextChunk = {
+                                        if (curIdx in 0 until spChunks.lastIndex) {
+                                            selectedSpeakingChunkId = spChunks[curIdx + 1].chunkId
+                                            lastSpeakingChunkEval = null
+                                            vm.clearEnglishTranscript()
+                                        }
+                                    }
+                                )
                             }
                         }
                     }
@@ -1009,6 +1137,35 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                             color = LockInColors.Ink
                         )
 
+                        // Pattern-First Scaffold Mode Toggle for STEM (Bertahap Pola vs Langsung)
+                        SegmentedPillBar(
+                            options = listOf(
+                                "Bertahap (Pola T1-T2)",
+                                if (state.patternProfile.readyForColdStem) "Langsung ✓" else "Langsung"
+                            ),
+                            selectedIndex = stemScaffoldMode,
+                            onSelect = { stemScaffoldMode = it }
+                        )
+
+                        if (stemScaffoldMode == 0 && !hasSubmittedCurrentQuiz) {
+                            val stemCps = remember(currentQuiz.id) {
+                                PatternLearningEngine.buildStemMicroCheckpoints(currentQuiz)
+                            }
+                            StemMicroCheckpointsCard(
+                                problemId = currentQuiz.id,
+                                checkpoints = stemCps,
+                                symbolMode = state.settings.mathSymbolMode,
+                                onStageAnswered = { cp, ok ->
+                                    vm.recordStemStageCheckpoint(
+                                        nodeId = currentQuiz.nodeId,
+                                        topicLabel = currentQuiz.topicLabel,
+                                        checkpoint = cp,
+                                        passed = ok
+                                    )
+                                }
+                            )
+                        }
+
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             QuietChip(
                                 label = if (lastCanvasResult != null) "Coretan ✓" else "Coretan",
@@ -1046,7 +1203,12 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                                     QuietChip(
                                         label = "Pakai hasil coretan: $cand",
                                         active = true,
-                                        onClick = { quizAnswerInput = cand }
+                                        onClick = {
+                                            quizAnswerInput = cand
+                                            if (quizConfidence == LearnerConfidence.NO_CLUE) {
+                                                quizConfidence = LearnerConfidence.UNSURE
+                                            }
+                                        }
                                     )
                                 }
                                 if (cr.stepAuditSummary.isNotBlank()) {
@@ -1084,7 +1246,12 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(LockInColors.SurfaceAlt)
                                         .border(0.75.dp, LockInColors.Hairline, RoundedCornerShape(8.dp))
-                                        .clickable { quizAnswerInput += sym }
+                                        .clickable {
+                                            quizAnswerInput += sym
+                                            if (quizConfidence == LearnerConfidence.NO_CLUE) {
+                                                quizConfidence = LearnerConfidence.UNSURE
+                                            }
+                                        }
                                         .padding(horizontal = 10.dp, vertical = 5.dp)
                                 ) {
                                     Text(sym, style = MaterialTheme.typography.labelMedium, color = LockInColors.Ink, fontWeight = FontWeight.SemiBold)
@@ -1190,23 +1357,49 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                 }
             }
         } else {
-            // TAB 3: DISTRACTION-FREE ACADEMIC WRITING PAD (Scaffold & 8-Factor Audit in sheets)
+            // TAB 3: ACADEMIC WRITING LAB WITH PARAGRAPH-BY-PARAGRAPH PATTERN DRILLS & FULL ESSAY MODE
             item {
-                QuietSubTabRow(
-                    options = listOf("IELTS T2", "IELTS T1", "Riset"),
-                    selectedIndex = writingTrackIdx,
-                    onSelect = { writingTrackIdx = it }
-                )
+                val wrReadyFull = state.patternProfile.readyForFullWritingTrack[writingTrackKey] == true
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    QuietSubTabRow(
+                        options = listOf("IELTS T2", "IELTS T1", "Riset"),
+                        selectedIndex = writingTrackIdx,
+                        onSelect = {
+                            if (it != writingTrackIdx) {
+                                writingTrackIdx = it
+                                writingStartedAtMs = System.currentTimeMillis()
+                                lastWritingChunkEval = null
+                                vm.clearAiCoach()
+                            }
+                        }
+                    )
+                    SegmentedPillBar(
+                        options = listOf(
+                            "Per Paragraf (Pola)",
+                            if (wrReadyFull) "Esai Penuh ✓" else "Esai Penuh"
+                        ),
+                        selectedIndex = writingChunkMode,
+                        onSelect = {
+                            writingChunkMode = it
+                            lastWritingChunkEval = null
+                        }
+                    )
+                }
             }
 
             item {
                 val writingAttempts = remember(state.practiceAttempts) {
-                    state.practiceAttempts.filter { it.nodeId in setOf("eng_academic_writing", "eng_writing_academic") }
+                    state.practiceAttempts.filter {
+                        it.nodeId in setOf("eng_academic_writing", "eng_writing_academic") && it.difficulty != "DIAGNOSTIC"
+                    }
                 }
+                val wrChunks = remember(writingTrackKey) { PatternLearningEngine.writingChunksForTrack(writingTrackKey) }
+                val activeWrChunk = wrChunks.firstOrNull { it.chunkId == selectedWritingChunkId } ?: wrChunks.first()
                 val isZero = writingAttempts.isEmpty()
-                val goalWords = if (isZero) activeWritingPrompt.starterWords else activeWritingPrompt.targetWords
+                val goalWords = if (writingChunkMode == 0) activeWrChunk.targetWordRange.first
+                else if (isZero) activeWritingPrompt.starterWords else activeWritingPrompt.targetWords
                 val liveWords = remember(writingDraft) {
-                    Regex("[a-zA-Z0-9']+").findAll(writingDraft.trim()).count()
+                    Regex("[a-zA-Z0-9']+(?:\\.[0-9]+)?").findAll(writingDraft.trim()).count()
                 }
 
                 BentoTile {
@@ -1216,7 +1409,11 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            SubjectDotLabel(label = activeWritingPrompt.label, dotColor = LockInColors.ShortBreak, modifier = Modifier.weight(1f))
+                            SubjectDotLabel(
+                                label = if (writingChunkMode == 0) "${activeWritingPrompt.label} · ${activeWrChunk.shortLabel}" else activeWritingPrompt.label,
+                                dotColor = LockInColors.ShortBreak,
+                                modifier = Modifier.weight(1f)
+                            )
                             Text(
                                 text = "$liveWords / $goalWords kata",
                                 style = MaterialTheme.typography.labelMedium,
@@ -1226,6 +1423,32 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                         }
 
                         Text(activeWritingPrompt.prompt, style = MaterialTheme.typography.titleMedium, color = LockInColors.Ink)
+
+                        if (writingChunkMode == 0 && wrChunks.isNotEmpty()) {
+                            PatternChunkStrip(
+                                chunks = wrChunks,
+                                selectedChunkId = activeWrChunk.chunkId,
+                                masteryById = patternById,
+                                onSelect = {
+                                    selectedWritingChunkId = it.chunkId
+                                    lastWritingChunkEval = null
+                                },
+                                onJumpWeakest = {
+                                    val weak = wrChunks.minByOrNull { patternById[it.chunkId]?.masteryPercent ?: 0 }
+                                    if (weak != null) {
+                                        selectedWritingChunkId = weak.chunkId
+                                        lastWritingChunkEval = null
+                                    }
+                                }
+                            )
+                            PatternRecipeCard(
+                                chunk = activeWrChunk,
+                                masteryState = patternById[activeWrChunk.chunkId],
+                                onInsertStem = { stem ->
+                                    writingDraft = if (writingDraft.isBlank()) stem else "${writingDraft.trimEnd()} $stem"
+                                }
+                            )
+                        }
 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             QuietChip(
@@ -1240,6 +1463,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                                 onClick = {
                                     writingPromptIdx = (writingPromptIdx + 1) % trackPrompts.size
                                     writingStartedAtMs = System.currentTimeMillis()
+                                    lastWritingChunkEval = null
                                     vm.clearAiCoach()
                                 }
                             )
@@ -1248,15 +1472,20 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                         OutlinedTextField(
                             value = writingDraft,
                             onValueChange = { writingDraft = it },
-                            label = { Text("Tulis dalam Bahasa Inggris...") },
+                            label = {
+                                Text(
+                                    if (writingChunkMode == 0) "Tulis ${activeWrChunk.shortLabel} saja (Bahasa Inggris)..."
+                                    else "Tulis Esai Penuh 4 Paragraf (Bahasa Inggris)..."
+                                )
+                            },
                             modifier = Modifier.fillMaxWidth(),
-                            minLines = 6,
+                            minLines = if (writingChunkMode == 0) 4 else 6,
                             shape = RoundedCornerShape(14.dp)
                         )
 
                         if (liveWords in 1..9) {
                             Text(
-                                text = "Tulis minimal 10 kata dulu agar analisis 8 sub-skill akurat.",
+                                text = "Tulis minimal 10 kata dulu agar analisis pola akurat.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = LockInColors.Muted
                             )
@@ -1269,6 +1498,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                                         showWritingResetDialog = true
                                     } else {
                                         lastWritingEval = null
+                                        lastWritingChunkEval = null
                                     }
                                 },
                                 modifier = Modifier.weight(0.35f).height(48.dp)
@@ -1279,14 +1509,41 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                                 onClick = {
                                     val dur = ((System.currentTimeMillis() - writingStartedAtMs) / 1000L).toInt().coerceAtLeast(10)
                                     vm.clearAiCoach()
-                                    lastWritingEval = vm.submitAcademicWriting(activeWritingPrompt, writingDraft, dur)
-                                    writingStartedAtMs = System.currentTimeMillis()
-                                    showWritingAuditSheet = true
+                                    if (writingChunkMode == 0) {
+                                        lastWritingChunkEval = vm.submitWritingChunk(activeWritingPrompt, activeWrChunk, writingDraft, dur)
+                                        writingStartedAtMs = System.currentTimeMillis()
+                                    } else {
+                                        lastWritingEval = vm.submitAcademicWriting(activeWritingPrompt, writingDraft, dur)
+                                        writingStartedAtMs = System.currentTimeMillis()
+                                        showWritingAuditSheet = true
+                                    }
                                 },
                                 enabled = liveWords >= 10,
                                 modifier = Modifier.weight(0.65f).height(48.dp)
                             ) {
-                                Text("Periksa Tulisan", color = LockInColors.OnAccent, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = if (writingChunkMode == 0) "Periksa ${activeWrChunk.shortLabel}" else "Periksa Esai Penuh",
+                                    color = LockInColors.OnAccent,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
+                        if (writingChunkMode == 0) {
+                            lastWritingChunkEval?.takeIf { it.chunkId == activeWrChunk.chunkId }?.let { chEv ->
+                                val curIdx = wrChunks.indexOfFirst { it.chunkId == activeWrChunk.chunkId }
+                                PatternChunkAuditCard(
+                                    evaluation = chEv,
+                                    hasNextChunk = curIdx in 0 until wrChunks.lastIndex,
+                                    onNextChunk = {
+                                        if (curIdx in 0 until wrChunks.lastIndex) {
+                                            selectedWritingChunkId = wrChunks[curIdx + 1].chunkId
+                                            writingDraft = ""
+                                            lastWritingChunkEval = null
+                                            writingStartedAtMs = System.currentTimeMillis()
+                                        }
+                                    }
+                                )
                             }
                         }
                     }
@@ -1321,10 +1578,10 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text("Pilih Target Sesi", style = MaterialTheme.typography.titleLarge, color = LockInColors.Ink)
-                val cats = listOf("MATH", "PHYSICS", "ENGLISH", "PROJECT")
-                var pickerCategory by remember { mutableStateOf(selectedCategory) }
+                val cats = listOf("MATH", "PHYSICS", "ENGLISH", "FRONTIER", "PROJECT")
+                var pickerCategory by remember { mutableStateOf(if (selectedCategory in cats) selectedCategory else "MATH") }
                 SegmentedPillBar(
-                    options = listOf("Math", "Fisika", "Inggris", "Proyek"),
+                    options = listOf("Math", "Fisika", "Bahasa", "Riset", "Proyek"),
                     selectedIndex = cats.indexOf(pickerCategory).coerceAtLeast(0),
                     onSelect = { idx -> pickerCategory = cats[idx] }
                 )
@@ -1347,7 +1604,11 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                             )
                         }
                     } else {
-                        val list = state.masteryNodes.filter { it.pillar == pickerCategory }
+                        val list = when (pickerCategory) {
+                            "FRONTIER" -> state.masteryNodes.filter { it.trackType == "EVERGREEN_MASTERY" }
+                            "ENGLISH" -> state.masteryNodes.filter { it.pillar == "ENGLISH" || (state.settings.mextTrackEnabled && it.pillar == "JAPANESE") }
+                            else -> state.masteryNodes.filter { it.pillar == pickerCategory }
+                        }
                         items(list, key = { it.id }) { n ->
                             val sk = bktById[n.id]
                             val locked = sk != null && !sk.prerequisitesMet
@@ -1895,8 +2156,14 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                         )
                     }
                 }
-                Text(displayQuiz.question, style = MaterialTheme.typography.bodySmall, color = LockInColors.Muted)
+                MathRichText(
+                    text = displayQuiz.question,
+                    symbolMode = state.settings.mathSymbolMode,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = LockInColors.Muted
+                )
                 lastLevelUpEvent?.let { evUp ->
+                    val needsExam = activeQuizSkill?.readyForPromotionExam == true && activeQuizSkill.pendingExamTargetLevel != null
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1911,14 +2178,24 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                         if (!evUp.unlockedNodeId.isNullOrBlank()) {
                             LiquidGlassPrimaryButton(
                                 onClick = {
-                                    val nextLvl = if (evUp.unlockedNodeId == resolvedQuizNodeId) (evUp.unlockedLevel ?: 0) else 1
-                                    advanceToFreshQuiz(nextNodeId = evUp.unlockedNodeId, nextLevel = nextLvl)
-                                    showSolutionSheet = false
+                                    if (needsExam) {
+                                        val tgt = activeQuizSkill?.pendingExamTargetLevel ?: 2
+                                        activeMockBlueprintId = PromotionExamEngine.blueprintIdFor(resolvedQuizNodeId, tgt)
+                                        showSolutionSheet = false
+                                    } else {
+                                        val nextLvl = if (evUp.unlockedNodeId == resolvedQuizNodeId) (evUp.unlockedLevel ?: 0) else 1
+                                        advanceToFreshQuiz(nextNodeId = evUp.unlockedNodeId, nextLevel = nextLvl)
+                                        showSolutionSheet = false
+                                    }
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = if (evUp.unlockedNodeId == resolvedQuizNodeId) "Lanjut ke Lv ${evUp.unlockedLevel ?: maxUnlockedQuizLevel}" else "Mulai Blok Baru (Lv 1)",
+                                    text = when {
+                                        needsExam -> "Mulai Ujian Kenaikan Lv ${activeQuizSkill?.pendingExamTargetLevel ?: 2}"
+                                        evUp.unlockedNodeId == resolvedQuizNodeId -> "Lanjut ke Lv ${evUp.unlockedLevel ?: maxUnlockedQuizLevel}"
+                                        else -> "Mulai Blok Baru (Lv 1)"
+                                    },
                                     color = LockInColors.OnAccent,
                                     fontWeight = FontWeight.SemiBold
                                 )

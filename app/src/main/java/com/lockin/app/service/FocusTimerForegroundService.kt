@@ -337,10 +337,8 @@ class FocusTimerForegroundService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val cur = FocusTimerStateHolder.state.value
-        if (cur.isRunning) {
-            stopAndPersist(completed = false)
-        }
+        // Keep active Foreground Focus Timer running when user swipes Scholarin from Recents
+        // (protects in-progress study sessions and prevents 1-swipe bypass of session app locking)
         super.onTaskRemoved(rootIntent)
     }
 

@@ -100,7 +100,7 @@ fun DiagnosticPlacementDialog(
     }
 
     fun requestCloseDiagnostic() {
-        val hasProgress = step in 0..5 && (stemAnswers.isNotEmpty() || writingDraft.isNotBlank() || step > 0)
+        val hasProgress = (step in 0..6) && (stemAnswers.isNotEmpty() || writingDraft.isNotBlank() || step > 0)
         if (hasProgress) showExitConfirm = true else onDismiss()
     }
 

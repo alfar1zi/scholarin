@@ -13,11 +13,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -118,7 +120,9 @@ fun BlockerSettingsScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
+            .navigationBarsPadding()
             .padding(horizontal = 18.dp),
+        contentPadding = PaddingValues(bottom = 36.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
@@ -170,9 +174,21 @@ fun BlockerSettingsScreen(
                     ) {
                         Text("Status Kunci Saat Ini", style = MaterialTheme.typography.titleMedium, color = LockInColors.Ink)
                         StatusPill(
-                            text = if (anyHardLock) "TERKUNCI" else "BEBAS",
-                            fg = if (anyHardLock) LockInColors.AccentHi else LockInColors.Good,
-                            bg = if (anyHardLock) LockInColors.AccentBg else LockInColors.GoodBg
+                            text = when {
+                                anyHardLock -> "TERKUNCI"
+                                quotaLockOn -> "KUOTA"
+                                else -> "BEBAS"
+                            },
+                            fg = when {
+                                anyHardLock -> LockInColors.AccentHi
+                                quotaLockOn -> LockInColors.Amber
+                                else -> LockInColors.Good
+                            },
+                            bg = when {
+                                anyHardLock -> LockInColors.AccentBg
+                                quotaLockOn -> LockInColors.AmberBg
+                                else -> LockInColors.GoodBg
+                            }
                         )
                     }
                     Text(lockReasonText, style = MaterialTheme.typography.bodySmall, color = LockInColors.Muted)
@@ -275,17 +291,17 @@ fun BlockerSettingsScreen(
             BentoTile {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Target Sosmed Utama", style = MaterialTheme.typography.titleMedium, color = LockInColors.Ink)
-                    val presetPkgs = listOf(
-                        "com.zhiliaoapp.musically" to "TikTok",
-                        "com.instagram.android" to "Instagram",
-                        "com.twitter.android" to "X / Twitter",
-                        "com.reddit.frontpage" to "Reddit",
-                        "com.discord" to "Discord"
+                    val presetGroups = listOf(
+                        Triple("com.zhiliaoapp.musically", "TikTok", listOf("com.zhiliaoapp.musically", "com.ss.android.ugc.trill", "com.zhiliaoapp.musically.go")),
+                        Triple("com.instagram.android", "Instagram", listOf("com.instagram.android", "com.instagram.lite")),
+                        Triple("com.twitter.android", "X / Twitter", listOf("com.twitter.android")),
+                        Triple("com.reddit.frontpage", "Reddit", listOf("com.reddit.frontpage")),
+                        Triple("com.discord", "Discord", listOf("com.discord"))
                     )
-                    presetPkgs.forEach { (pkg, lbl) ->
-                        val rule = rulesByPkg[pkg]
-                        val isBlocked = rule?.isBlocked ?: true
-                        val brandRes = brandDrawableForPackage(pkg)
+                    presetGroups.forEach { (primaryPkg, lbl, allPkgs) ->
+                        val primaryRule = rulesByPkg[primaryPkg]
+                        val isBlocked = allPkgs.any { rulesByPkg[it]?.isBlocked ?: (it == primaryPkg) }
+                        val brandRes = brandDrawableForPackage(primaryPkg)
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Box(
@@ -307,7 +323,11 @@ fun BlockerSettingsScreen(
                             }
                             Switch(
                                 checked = isBlocked,
-                                onCheckedChange = { vm.toggleBlockedApp(pkg, lbl, isBlocked, rule?.dailyLimitMinutes ?: 15) },
+                                onCheckedChange = {
+                                    allPkgs.forEach { p ->
+                                        vm.toggleBlockedApp(p, lbl, isBlocked, primaryRule?.dailyLimitMinutes ?: 15)
+                                    }
+                                },
                                 colors = warmSageSwitchColors()
                             )
                         }

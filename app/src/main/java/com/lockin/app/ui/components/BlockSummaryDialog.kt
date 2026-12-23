@@ -81,15 +81,17 @@ fun BlockSummaryDialog(
     // index subTopics.size + 1 = Personal Notes header
     // index subTopics.size + 2 .. = personal notes
     val q = searchQuery.trim()
-    val matchedTargets = remember(q, guide, userNotes) {
+    val matchedTargets = remember(q, guide, userNotes, symbolMode) {
         if (q.isBlank()) {
             emptyList()
         } else {
             val lq = q.lowercase()
+            val formattedQ = com.lockin.app.domain.MathSymbolFormatter.format(q, true).lowercase()
             buildList {
                 guide.subTopics.forEachIndexed { idx, sub ->
-                    val haystack = "${sub.title} ${sub.firstPrincipleWhy} ${sub.keyFormulas.joinToString(" ")} ${sub.workedExampleQuestion}".lowercase()
-                    if (haystack.contains(lq)) {
+                    val rawHay = "${sub.title} ${sub.firstPrincipleWhy} ${sub.keyFormulas.joinToString(" ")} ${sub.classicTraps.joinToString(" ")} ${sub.workedExampleQuestion} ${sub.workedExampleSteps.joinToString(" ")}"
+                    val symHay = com.lockin.app.domain.MathSymbolFormatter.format(rawHay, true)
+                    if (rawHay.lowercase().contains(lq) || symHay.lowercase().contains(lq) || symHay.lowercase().contains(formattedQ)) {
                         add(Triple(idx + 1, sub.title, false))
                     }
                 }
@@ -105,7 +107,7 @@ fun BlockSummaryDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
         Box(
             modifier = Modifier
@@ -245,8 +247,11 @@ fun BlockSummaryDialog(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             guide.subTopics.forEachIndexed { idx, sub ->
+                                val shortTitle = sub.title.substringBefore(" (").let {
+                                    if (it.length > 22) "${it.take(20)}…" else it
+                                }
                                 Text(
-                                    text = "${idx + 1}. ${sub.title.substringBefore(" (").take(22)}",
+                                    text = "${idx + 1}. $shortTitle",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = LockInColors.Ink,
                                     maxLines = 1,
@@ -285,7 +290,13 @@ fun BlockSummaryDialog(
                     item {
                         BentoTile(accentGlow = LockInColors.Accent) {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("Kenapa Blok Ini Krusial untuk Beasiswa", style = MaterialTheme.typography.labelLarge, color = LockInColors.AccentHi, fontWeight = FontWeight.Bold)
+                                val isFrontier = com.lockin.app.domain.ResearchEngineeringProblemGenerator.isFrontierNode(guide.nodeId)
+                                Text(
+                                    if (isFrontier) "Kenapa Blok Ini Krusial untuk Riset & Engineering" else "Kenapa Blok Ini Krusial untuk Beasiswa",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = LockInColors.AccentHi,
+                                    fontWeight = FontWeight.Bold
+                                )
                                 MathRichText(
                                     text = guide.overviewWhyItMatters,
                                     symbolMode = symbolMode,

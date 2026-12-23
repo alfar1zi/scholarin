@@ -1086,40 +1086,46 @@ object AcademicWritingEvaluator {
         }
     }
 
+    fun splitSentencesForExternal(text: String): List<String> = splitSentencesSafely(text)
+
     private fun splitSentencesSafely(text: String): List<String> {
-        // Protect decimal numbers (0.2m, 8.4) and common academic abbreviations (e.g., i.e., vs., etc., et al., Fig., Dr.)
+        // Protect multi-dot numbers (1.2.3), decimals (0.2m, 8.4), and common academic/date abbreviations
         val abbrevProtected = text
-            .replace(Regex("(?i)\\b(e\\.g|i\\.e|vs|etc|fig|dr|prof|mr|ms|no|approx|et al)\\."), "$1<DOT>")
+            .replace(Regex("(?i)\\b(e\\.g|i\\.e|vs|etc|fig|eq|sec|dr|prof|mr|mrs|ms|no|approx|et al|ph\\.d|b\\.sc|m\\.sc|u\\.s|st|inc|jan|feb|mar|apr|aug|sep|oct|nov|dec)\\."), "$1<DOT>")
+            .replace(Regex("(\\d)\\.(\\d)"), "$1<DOT>$2")
             .replace(Regex("(\\d)\\.(\\d)"), "$1<DOT>$2")
         return abbrevProtected
-            .split(Regex("[.!?]+(?:\\s+|$)"))
+            .split(Regex("[.!?]+[\"'\\)\\]]*(?:\\s+|$)"))
             .map { it.replace("<DOT>", ".").trim() }
             .filter { it.isNotBlank() }
     }
 
     private fun detectGrammarIssues(sentences: List<String>, lower: String): List<String> {
         val issues = mutableListOf<String>()
-        // Article a/an mismatch (excluding silent-h / yoo-sound / STEM acronym exceptions)
-        val yooSoundWords = setOf("usb", "uart", "url", "unix", "uav")
-        val badA = Regex("\\ba\\s+([aeiou][a-z]{2,})\\b").find(lower)
-        if (badA != null) {
-            val w = badA.groupValues[1]
+        // Article a/an mismatch (check ALL occurrences, not just first match!)
+        val yooSoundWords = setOf("usb", "uart", "url", "unix", "uav", "ukulele")
+        for (m in Regex("\\ba\\s+([aeiou][a-z]{2,})\\b").findAll(lower)) {
+            val w = m.groupValues[1]
             if (!w.startsWith("uni") && !w.startsWith("use") && !w.startsWith("util") &&
-                !w.startsWith("ubiq") && !w.startsWith("eu") && !w.startsWith("one") && w !in yooSoundWords
+                !w.startsWith("ubiq") && !w.startsWith("eu") && !w.startsWith("one") &&
+                !w.startsWith("once") && !w.startsWith("unan") && w !in yooSoundWords
             ) {
                 issues.add("'a $w' -> gunakan 'an $w'")
+                break
             }
         }
-        val badAn = Regex("\\ban\\s+([bcdfgjklmnpqrstvwxyz][a-z]{2,})\\b").find(lower)
-        if (badAn != null) {
-            val w = badAn.groupValues[1]
-            // Whitelist silent-h words AND vowel-sound STEM acronyms ("an RGB camera", "an LQR", "an LCD", "an SVM", "an FSM", "an MCU", "an MPU")
-            val vowelSoundAcronyms = setOf(
-                "rgb", "led", "llm", "nlp", "fpga", "mcu", "mpu", "ssd", "slm", "snr", "sql",
-                "rpm", "rtos", "xml", "html", "http", "lqr", "lcd", "svm", "fsm", "fft", "fsk", "spi", "sram", "msp"
-            )
-            if (!w.startsWith("hour") && !w.startsWith("honest") && !w.startsWith("honor") && w !in vowelSoundAcronyms) {
+        val vowelSoundAcronyms = setOf(
+            "rgb", "led", "llm", "nlp", "fpga", "mcu", "mpu", "ssd", "slm", "snr", "sql",
+            "rpm", "rtos", "xml", "html", "http", "lqr", "lcd", "svm", "fsm", "fft", "fsk",
+            "spi", "sram", "msp", "msc", "npu", "mems", "mri", "xray", "x-ray"
+        )
+        for (m in Regex("\\ban\\s+([bcdfgjklmnpqrstvwxyz][a-z]{2,})\\b").findAll(lower)) {
+            val w = m.groupValues[1]
+            if (!w.startsWith("hour") && !w.startsWith("honest") && !w.startsWith("honor") &&
+                !w.startsWith("heir") && w !in vowelSoundAcronyms
+            ) {
                 issues.add("'an $w' -> gunakan 'a $w'")
+                break
             }
         }
         // Clause-level double conjunction error common for Indonesian learners ("Although ..., but ...", "Because ..., so ...")
@@ -1140,14 +1146,14 @@ object AcademicWritingEvaluator {
         if (overusedStarter != null) {
             issues.add("${overusedStarter.value} kalimat diawali kata '${overusedStarter.key}' berulang; variasikan subjek atau buka dengan klausa transisi.")
         }
-        // Basic subject-verb agreement mistakes (ignore gerund/prepositional phrases like "Integrating multiple sensors is")
-        val pluralIs = Regex("\\b(robots|sensors|systems|students|governments|researchers|methods|results|data points)\\s+is\\b").find(lower)
-        if (pluralIs != null) {
+        // Basic subject-verb agreement mistakes (check ALL occurrences, skip gerund/prepositional phrases)
+        for (pluralIs in Regex("\\b(robots|sensors|systems|students|governments|researchers|methods|results|data points)\\s+is\\b").findAll(lower)) {
             val prefix = lower.substring(0, pluralIs.range.first).trimEnd()
-            val precededByGerundOrPrep = Regex("\\b(?:[a-z]+ing|of|for|with|from|between|through|among)(?:\\s+(?:multiple|several|the|these|those|many|various|two|three|both|all|low-cost|autonomous|noisy|modern|different)){0,3}$")
+            val precededByGerundOrPrep = Regex("\\b(?:[a-z]+ing|of|for|with|from|between|through|among)(?:\\s+(?:multiple|several|the|these|those|many|various|two|three|both|all|low-cost|autonomous|noisy|modern|different|cameras|and)){0,5}$")
                 .containsMatchIn(prefix)
             if (!precededByGerundOrPrep) {
                 issues.add("'${pluralIs.value}' -> subjek jamak memakai 'are'")
+                break
             }
         }
         val singularAre = Regex("\\b(it|this system|this method|this approach|the robot|the sensor)\\s+are\\b").find(lower)

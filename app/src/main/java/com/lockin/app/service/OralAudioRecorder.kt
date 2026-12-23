@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -112,6 +113,11 @@ class OralAudioRecorder(private val context: Context) {
         val minBuf = chosenMinBuf
         activeSampleRate = sampleRate
 
+        // Clean up any active previous recording before opening a new AudioRecord handle
+        if (recordingActive.get() || audioRecord != null) {
+            discardRecording()
+        }
+
         val outFile = File(audioDir(), "oral_${UUID.randomUUID()}.wav")
         currentFile = outFile
         startEpoch = System.currentTimeMillis()
@@ -123,8 +129,7 @@ class OralAudioRecorder(private val context: Context) {
 
         recordJob = scope.launch {
             val shortBuf = ShortArray(minBuf / 2)
-            val pcmOut = FileOutputStream(outFile)
-            pcmOut.write(ByteArray(44))
+            var pcmOut: FileOutputStream? = null
 
             var totalAudioBytes = 0L
             var hasSpokenOnce = false
@@ -142,6 +147,8 @@ class OralAudioRecorder(private val context: Context) {
             val bars = MutableList(24) { 0.05f }
 
             try {
+                pcmOut = FileOutputStream(outFile)
+                pcmOut.write(ByteArray(44))
                 while (recordingActive.get() && isActive && activeRec.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                     val read = activeRec.read(shortBuf, 0, shortBuf.size)
                     if (read > 0) {
@@ -232,12 +239,23 @@ class OralAudioRecorder(private val context: Context) {
                             liveSignalLabel = signalLbl,
                             waveformBars = bars.toList()
                         )
+                    } else if (read < 0) {
+                        break
+                    } else {
+                        delay(15L)
                     }
                 }
+            } catch (_: Throwable) {
+                // Swallow IO/AudioRecord shutdown errors cleanly
             } finally {
-                pcmOut.flush()
-                pcmOut.close()
-                writeWavHeader(outFile, totalAudioBytes, sampleRate, 1, 16)
+                runCatching { pcmOut?.flush() }
+                runCatching { pcmOut?.close() }
+                if (outFile.exists() && totalAudioBytes > 0L) {
+                    runCatching { writeWavHeader(outFile, totalAudioBytes, sampleRate, 1, 16) }
+                }
+                if (!recordingActive.get()) {
+                    _meter.value = OralMeterState(isRecording = false)
+                }
             }
         }
         return outFile.absolutePath
@@ -252,25 +270,33 @@ class OralAudioRecorder(private val context: Context) {
         currentFile = null
         recordingActive.set(false)
         runCatching { rec?.stop() }
-        runCatching { rec?.release() }
         job?.cancel()
-        _meter.value = OralMeterState(isRecording = false)
-        if (file != null) {
-            scope.launch { runCatching { file.delete() } }
+        scope.launch {
+            withTimeoutOrNull(1200L) { job?.join() }
+            runCatching { rec?.release() }
+            if (file != null) runCatching { file.delete() }
+            if (!recordingActive.get()) {
+                _meter.value = OralMeterState(isRecording = false)
+            }
         }
+        _meter.value = OralMeterState(isRecording = false)
     }
 
     suspend fun stopRecording(): OralRecordingResult? = withContext(Dispatchers.Default) {
-        val file = currentFile ?: return@withContext null
+        val file = currentFile ?: run {
+            _meter.value = OralMeterState(isRecording = false)
+            return@withContext null
+        }
         val rec = audioRecord
         val job = recordJob
         audioRecord = null
         recordJob = null
         recordingActive.set(false)
 
+        // Stop AudioRecord, wait for reader coroutine to exit, THEN release native handle (prevents native use-after-free)
         runCatching { rec?.stop() }
-        runCatching { rec?.release() }
         withTimeoutOrNull(1800L) { job?.join() }
+        runCatching { rec?.release() }
 
         val durSec = ((System.currentTimeMillis() - startEpoch) / 1000L).toInt().coerceAtLeast(1)
         val dsp = analyzeWavFile(file, activeSampleRate)

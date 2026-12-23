@@ -92,6 +92,7 @@ object PracticeAndPromptGenerator {
             nodeId == "math_b7_matrices_vectors" -> generateMatrixVector(rng, nodeId, level)
             nodeId == "math_b8_logic" -> generateLogic(rng, nodeId, level)
             nodeId == "phys_mext_core" -> generatePhysics(rng, nodeId, level)
+            nodeId == "jp_mext_n5_n4" -> generateJapaneseMext(rng, nodeId, level)
             else -> generateAlgebra(rng, "math_b1_algebra", level)
         }
         return enrichScaffolding(
@@ -1860,6 +1861,48 @@ object PracticeAndPromptGenerator {
                 }
             }
         }
+    }
+
+    private fun generateJapaneseMext(rng: Random, nodeId: String, level: Int): PracticeProblem {
+        data class JpItem(
+            val id: String,
+            val sub: String,
+            val q: String,
+            val ans: List<String>,
+            val steps: List<String>,
+            val hints: List<String>
+        )
+        val pool = when (level) {
+            1 -> listOf(
+                JpItem("jp1_part_wo", "Partikel Objek", "Lengkapi partikel Bahasa Jepang (romaji): Watashi wa robotto [___] tsukurimasu. (Saya membuat robot.)", listOf("wo", "o"), listOf("Langkah 1: Identifikasi predikat 'tsukurimasu' (membuat) yang membutuhkan objek langsung.", "Langkah 2: Partikel penanda objek langsung adalah 'wo' (dibaca 'o')."), listOf("Hint 1 (Prinsip): Kata kerja transitif (membuat/membaca/makan) selalu memakai partikel objek langsung.", "Hint 2 (Langkah): Jangan pakai 'wa' (topik) atau 'de' (lokasi aksi).", "Hint 3 (Validasi): Tulis romaji partikel objek langsung ('wo' atau 'o').")),
+                JpItem("jp1_part_de", "Partikel Lokasi Aksi", "Lengkapi partikel Bahasa Jepang (romaji): Kenkyuushitsu [___] benkyoushimasu. (Belajar di laboratorium.)", listOf("de"), listOf("Langkah 1: 'benkyoushimasu' (belajar) adalah kata kerja aksi aktif.", "Langkah 2: Lokasi tempat berlangsungnya aksi menggunakan partikel 'de' (bukan 'ni')."), listOf("Hint 1 (Prinsip): Bedakan lokasi keberadaan diam ('ni') dengan lokasi aksi aktif ('de').", "Hint 2 (Langkah): 'Belajar' adalah aksi aktif di laboratorium.", "Hint 3 (Validasi): Partikel yang tepat adalah 2 huruf romaji ('de').")),
+                JpItem("jp1_part_ni", "Partikel Tujuan", "Lengkapi partikel Bahasa Jepang (romaji): Rainen Nihon [___] ikimasu. (Tahun depan pergi ke Jepang.)", listOf("ni", "e", "he"), listOf("Langkah 1: 'ikimasu' (pergi) adalah kata kerja perpindahan arah/tujuan.", "Langkah 2: Penanda tujuan perpindahan adalah partikel 'ni' (atau 'e')."), listOf("Hint 1 (Prinsip): Kata kerja gerak (ikimasu/kimasu/kaerimasu) memakai penanda tujuan.", "Hint 2 (Langkah): Jangan pakai 'de' atau 'wo'.", "Hint 3 (Validasi): Tulis 'ni' atau 'e'.")),
+                JpItem("jp1_part_no", "Partikel Kepemilikan", "Lengkapi partikel Bahasa Jepang (romaji): Kore wa watashi [___] ronbun desu. (Ini adalah paper saya.)", listOf("no"), listOf("Langkah 1: Menghubungkan dua kata benda (watashi + ronbun = milik saya).", "Langkah 2: Partikel penghubung kepemilikan kata benda adalah 'no'."), listOf("Hint 1 (Prinsip): Pola [Kata Benda 1] + [partikel] + [Kata Benda 2] untuk kepemilikan.", "Hint 2 (Langkah): Mirip apostrof 's / of dalam bahasa Inggris.", "Hint 3 (Validasi): Tulis 'no'."))
+            )
+            2 -> listOf(
+                JpItem("jp2_past", "Konjugasi Lampau", "Ubah kata kerja sopan 'benkyoushimasu' (belajar) menjadi bentuk lampau positif (romaji):", listOf("benkyoushimashita", "benkyoshimashita"), listOf("Langkah 1: Bentuk kamus sopan berakhiran '-masu'.", "Langkah 2: Bentuk lampau positif mengubah '-masu' menjadi '-mashita' -> 'benkyoushimashita'."), listOf("Hint 1 (Prinsip): Konjugasi sopan lampau selalu mengganti akhiran '-masu'.", "Hint 2 (Langkah): -masu -> -mashita (lampau positif), bukan -masen (negatif).", "Hint 3 (Validasi): Gabungkan stem 'benkyoushi' + 'mashita'.")),
+                JpItem("jp2_kara", "Partikel Mulai-Sampai", "Lengkapi partikel 'dari' (romaji): Kuji [___] juuniji made benkyoushimasu. (Belajar dari jam 9 sampai 12.)", listOf("kara"), listOf("Langkah 1: 'made' berarti 'sampai'.", "Langkah 2: Pasangan baku 'dari ... sampai ...' dalam bahasa Jepang adalah 'kara ... made'."), listOf("Hint 1 (Prinsip): Ingat pasangan batas waktu/tempat: [awal] ___ [akhir] made.", "Hint 2 (Langkah): Kata 4 huruf romaji yang juga berarti 'karena'.", "Hint 3 (Validasi): Tulis 'kara'.")),
+                JpItem("jp2_ga", "Partikel Kemampuan", "Lengkapi partikel (romaji): Watashi wa Nihongo [___] wakarimasu. (Saya mengerti bahasa Jepang.)", listOf("ga"), listOf("Langkah 1: 'wakarimasu' (mengerti) dan 'dekimasu' (bisa) tidak memakai partikel 'wo'.", "Langkah 2: Objek kemampuan/pemahaman selalu memakai partikel 'ga'."), listOf("Hint 1 (Prinsip): Jebakan klasik MEXT: 'wakarimasu' bukan kata kerja transitif biasa.", "Hint 2 (Langkah): Jangan pakai 'wo'; gunakan partikel subjek/potensi.", "Hint 3 (Validasi): Tulis 'ga'."))
+            )
+            else -> listOf(
+                JpItem("jp3_te_kudasai", "Pola Permintaan", "Ubah 'kaku' (menulis) menjadi bentuk sambung -te (romaji) untuk 'tolong tulis' ([___] kudasai):", listOf("kaite"), listOf("Langkah 1: 'kaku' adalah kata kerja golongan 1 berakhiran '-ku'.", "Langkah 2: Aturan bentuk -te untuk akhiran '-ku' -> '-ite', jadi 'kaku' -> 'kaite'."), listOf("Hint 1 (Prinsip): Aturan -te golongan 1: ku -> ite, gu -> ide, u/tsu/ru -> tte.", "Hint 2 (Langkah): Hapus 'ku' dari 'kaku', lalu tambahkan 'ite'.", "Hint 3 (Validasi): Tulis 'kaite'.")),
+                JpItem("jp3_tai", "Pola Keinginan", "Ubah 'tsukuru' (membuat) menjadi 'ingin membuat' bentuk dasar (romaji, akhiran -tai):", listOf("tsukuritai"), listOf("Langkah 1: Ambil stem -masu dari 'tsukurimasu' -> 'tsukuri'.", "Langkah 2: Tambahkan '-tai' untuk menyatakan keinginan -> 'tsukuritai'."), listOf("Hint 1 (Prinsip): Pola keinginan adalah [stem -masu] + tai.", "Hint 2 (Langkah): 'tsukuru' (golongan 1) -> 'tsukurimasu' -> stem 'tsukuri'.", "Hint 3 (Validasi): Gabungkan menjadi 'tsukuritai'.")),
+                JpItem("jp3_nakereba", "Pola Kewajiban", "Apa arti pola tata bahasa N4 '~nakereba narimasen' (tulis 1 kata Indonesia: harus / boleh / tidak boleh)?", listOf("harus", "wajib"), listOf("Langkah 1: '~nakereba' = jika tidak ..., 'narimasen' = tidak jadi/tidak boleh.", "Langkah 2: Secara harfiah 'jika tidak dilakukan maka tidak sah' = HARUS / WAJIB."), listOf("Hint 1 (Prinsip): Negasi ganda ('jika tidak ... maka tidak baik').", "Hint 2 (Langkah): Dipakai untuk kewajiban di aturan ujian MEXT.", "Hint 3 (Validasi): Jawab 'harus' atau 'wajib'."))
+            )
+        }
+        val pick = pool[rng.nextInt(pool.size)]
+        return PracticeProblem(
+            id = pick.id,
+            nodeId = nodeId,
+            topicLabel = "Jepang MEXT · Lv $level ${pick.sub}",
+            question = pick.q,
+            expectedNumericAnswer = null,
+            acceptedTextAnswers = pick.ans,
+            solutionSteps = pick.steps,
+            oralEnglishHint = "Explain the Japanese particle or conjugation rule clearly.",
+            hints = pick.hints,
+            examTag = "MEXT Gakubu / KOSEN · JLPT N5-N4"
+        )
     }
 
     private fun generatePhysics(rng: Random, nodeId: String, level: Int): PracticeProblem {

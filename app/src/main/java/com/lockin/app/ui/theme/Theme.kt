@@ -45,8 +45,8 @@ object LockInColors {
     val AccentBg = Color(0xFFE3ECE7)      // Soft Sage wash
 
     val Ink = Color(0xFF1F2620)           // Deep Forest Charcoal (~14:1 contrast)
-    val Muted = Color(0xFF5D695F)         // Muted Moss secondary copy
-    val Subtle = Color(0xFF8C978E)        // Quiet hints, chevrons, timestamps
+    val Muted = Color(0xFF4F5C52)         // Muted Moss secondary copy (~6.5:1 WCAG AA+)
+    val Subtle = Color(0xFF5E6B60)        // Accessible subtle hints, chevrons, timestamps (~5.1:1 WCAG AA)
 
     val ShortBreak = Color(0xFF4E6E80)    // Muted Slate Blue
     val ShortBreakBg = Color(0xFFE4EEF2)

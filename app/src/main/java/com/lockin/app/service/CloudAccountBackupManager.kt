@@ -63,8 +63,8 @@ class CloudAccountBackupManager(
             schemaVersion = 7,
             exportedAtEpoch = System.currentTimeMillis(),
             accountEmail = currentSettings.googleEmail,
-            // Never export private API keys into portable JSON backups
-            settings = currentSettings.copy(geminiApiKey = ""),
+            // Never export private API keys or GitHub PATs into portable JSON backups
+            settings = currentSettings.copy(geminiApiKey = "", githubToken = ""),
             scholarships = db.scholarshipDao().getAllOnce(),
             documents = db.documentDao().getAllOnce(),
             achievements = db.achievementDao().getAllOnce(),
@@ -126,10 +126,13 @@ class CloudAccountBackupManager(
         val totalRecords = countRecords(bundle)
         val now = System.currentTimeMillis()
         val note = "Dipulihkan $totalRecords item"
-        val existingGeminiKey = runCatching { prefs.getCurrentSettings().geminiApiKey }.getOrDefault("")
+        val existingSettings = runCatching { prefs.getCurrentSettings() }.getOrNull()
+        val existingGeminiKey = existingSettings?.geminiApiKey.orEmpty()
+        val existingGithubToken = existingSettings?.githubToken.orEmpty()
         prefs.restoreSettings(
             bundle.settings.copy(
                 geminiApiKey = bundle.settings.geminiApiKey.ifBlank { existingGeminiKey },
+                githubToken = bundle.settings.githubToken.ifBlank { existingGithubToken },
                 lastBackupEpoch = now,
                 lastBackupNote = note
             )

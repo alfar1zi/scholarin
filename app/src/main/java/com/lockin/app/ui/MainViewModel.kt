@@ -38,6 +38,10 @@ import com.lockin.app.domain.LearnerConfidence
 import com.lockin.app.domain.MasteryLevel
 import com.lockin.app.domain.MockExamForensicReport
 import com.lockin.app.domain.NextActionRecommendation
+import com.lockin.app.domain.PatternAdaptiveProfile
+import com.lockin.app.domain.PatternChunkBlueprint
+import com.lockin.app.domain.PatternChunkEvaluation
+import com.lockin.app.domain.PatternLearningEngine
 import com.lockin.app.domain.PracticeProblem
 import com.lockin.app.domain.PromotionExamEngine
 import com.lockin.app.domain.RecommendationEngine
@@ -45,6 +49,8 @@ import com.lockin.app.domain.RecursiveLearnerEngine
 import com.lockin.app.domain.RecursiveLearnerProfile
 import com.lockin.app.domain.SpeakingEvaluationEngine
 import com.lockin.app.domain.SpeakingFullAudit
+import com.lockin.app.domain.StemMicroCheckpoint
+import com.lockin.app.domain.OralDspMetrics
 import com.lockin.app.domain.UploadVerificationEngine
 import com.lockin.app.domain.WeaknessAndAdaptiveEngine
 import com.lockin.app.domain.WeaknessReport
@@ -78,9 +84,11 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.lockin.app.domain.AnswerEvaluation
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -156,6 +164,7 @@ data class MainUiState(
         emptyList(),
         emptyList()
     ),
+    val patternProfile: PatternAdaptiveProfile = PatternLearningEngine.computeAdaptiveProfile(emptyList(), emptyList()),
     val recommendedTodaySchedule: List<StudyScheduleBlockEntity> = emptyList(),
     val recommendedTomorrowSchedule: List<StudyScheduleBlockEntity> = emptyList(),
     val installedApps: List<InstalledAppInfo> = emptyList(),
@@ -484,7 +493,7 @@ class MainViewModel(
         val msg = arr[5] as String?
 
         val now = System.currentTimeMillis()
-        val weakness = WeaknessAndAdaptiveEngine.analyze(sec.recordings, sec.attempts, core.mastery)
+        val weakness = WeaknessAndAdaptiveEngine.analyze(sec.recordings, sec.attempts, core.mastery, sec.mockExams)
         val adaptivePlan = AdaptiveLearningEngine.computePlan(
             nowEpoch = now,
             masteryNodes = core.mastery,
@@ -493,6 +502,7 @@ class MainViewModel(
             mextEnabled = core.settings.mextTrackEnabled,
             mockExamSessions = sec.mockExams
         )
+        val patternProfile = PatternLearningEngine.computeAdaptiveProfile(sec.attempts, sec.recordings)
         val wibTodayDate = WibTimeConverter.toWibDate(now)
         val wibTodayDow = wibTodayDate.dayOfWeek.value
         val wibTomorrowDow = wibTodayDate.plusDays(1).dayOfWeek.value
@@ -560,6 +570,7 @@ class MainViewModel(
             weaknessReport = weakness,
             adaptivePlan = adaptivePlan,
             recursiveProfile = recursiveProfile,
+            patternProfile = patternProfile,
             recommendedTodaySchedule = recommendedToday,
             recommendedTomorrowSchedule = recommendedTomorrow,
             installedApps = apps,
@@ -567,7 +578,7 @@ class MainViewModel(
             isBusySyncing = syncing,
             statusMessage = msg
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), MainUiState())
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), MainUiState())
 
     init {
         refreshPermissionsAndApps()
@@ -577,18 +588,31 @@ class MainViewModel(
     fun onAppResumed() {
         refreshPermissionsAndApps()
         val cur = _appUpdateState.value
-        // Auto-resume APK installer cleanly if user just returned from granting "Allow unknown app sources"
-        if (cur.needsInstallPermission && cur.verifiedApkPath != null && appUpdateManager.canRequestPackageInstalls()) {
-            val file = File(cur.verifiedApkPath)
+        // Auto-resume APK installer cleanly ONLY after re-verifying SHA-256 on Dispatchers.IO and checking no active focus/audio session
+        val live = uiState.value
+        if (cur.needsInstallPermission && cur.verifiedApkPath != null && cur.availableUpdate != null &&
+            appUpdateManager.canRequestPackageInstalls() && !live.timer.isRunning && !oralMeterFlow.value.isRecording
+        ) {
             val info = cur.availableUpdate
-            val expectedName = info?.apkName?.replace(Regex("[^A-Za-z0-9._-]"), "_")
-            if (file.exists() && (expectedName == null || file.name == expectedName)) {
-                _appUpdateState.value = cur.copy(
-                    needsInstallPermission = false,
-                    statusMessage = "Izin pemasangan aktif. Membuka pemasang Android..."
-                )
-                appUpdateManager.launchApkInstaller(file).onFailure { err ->
-                    statusMsgFlow.value = err.message ?: "Gagal membuka pemasang APK."
+            val path = cur.verifiedApkPath
+            viewModelScope.launch {
+                val verified = withContext(Dispatchers.IO) {
+                    appUpdateManager.findVerifiedPendingApk(info, info.tagName, path)
+                }
+                if (verified != null) {
+                    _appUpdateState.value = _appUpdateState.value.copy(
+                        needsInstallPermission = false,
+                        statusMessage = "Izin pemasangan aktif & SHA-256 valid. Membuka pemasang Android..."
+                    )
+                    appUpdateManager.launchApkInstaller(verified).onFailure { err ->
+                        statusMsgFlow.value = err.message ?: "Gagal membuka pemasang APK."
+                    }
+                } else {
+                    _appUpdateState.value = _appUpdateState.value.copy(
+                        needsInstallPermission = false,
+                        verifiedApkPath = null,
+                        statusMessage = "Berkas APK cache tidak lolos cek SHA-256. Ketuk Unduh ulang."
+                    )
                 }
             }
         } else if (!cur.checking && !cur.downloading) {
@@ -612,17 +636,14 @@ class MainViewModel(
                 .onSuccess { info ->
                     if (info != null) {
                         val settings = runCatching { prefs.getCurrentSettings() }.getOrNull()
-                        val persistedApk = appUpdateManager.findVerifiedPendingApk(
-                            info = info,
-                            persistedTag = settings?.pendingUpdateTag.orEmpty(),
-                            persistedPath = settings?.pendingUpdateApkPath.orEmpty()
-                        )
-                        val prevTag = _appUpdateState.value.availableUpdate?.tagName
-                        val tagChanged = prevTag != null && !prevTag.equals(info.tagName, ignoreCase = true)
-                        val safeName = info.apkName.replace(Regex("[^A-Za-z0-9._-]"), "_")
-                        val existingPath = _appUpdateState.value.verifiedApkPath?.takeIf { p ->
-                            !tagChanged && File(p).let { it.exists() && it.name == safeName && it.length() >= 1_000_000L }
-                        } ?: persistedApk?.absolutePath
+                        val persistedApk = withContext(Dispatchers.IO) {
+                            appUpdateManager.findVerifiedPendingApk(
+                                info = info,
+                                persistedTag = settings?.pendingUpdateTag.orEmpty(),
+                                persistedPath = settings?.pendingUpdateApkPath.orEmpty()
+                            )
+                        }
+                        val existingPath = persistedApk?.absolutePath
                         _appUpdateState.value = _appUpdateState.value.copy(
                             checking = false,
                             availableUpdate = info,
@@ -676,24 +697,33 @@ class MainViewModel(
             return
         }
 
-        // Reuse already downloaded & SHA-256 verified APK ONLY if filename matches current target tag!
-        val expectedSafeName = info.apkName.replace(Regex("[^A-Za-z0-9._-]"), "_")
-        val cachedFile = currentState.verifiedApkPath?.let { File(it) }
-        if (cachedFile != null && cachedFile.exists() && cachedFile.name == expectedSafeName && cachedFile.length() >= 1_000_000L) {
-            if (!appUpdateManager.canRequestPackageInstalls()) {
-                _appUpdateState.value = currentState.copy(
-                    needsInstallPermission = true,
-                    statusMessage = "Aktifkan izin pasang aplikasi untuk Scholarin, lalu kembali ke aplikasi."
-                )
-                appUpdateManager.openInstallPermissionSettings()
-                return
-            }
-            _appUpdateState.value = currentState.copy(
-                needsInstallPermission = false,
-                statusMessage = "Membuka pemasang sistem Android (data & progres aman)..."
-            )
-            appUpdateManager.launchApkInstaller(cachedFile).onFailure { err ->
-                statusMsgFlow.value = err.message ?: "Gagal membuka pemasang APK."
+        // Always re-verify cached APK SHA-256 on Dispatchers.IO before launching installer
+        val cachedPath = currentState.verifiedApkPath
+        if (!cachedPath.isNullOrBlank()) {
+            viewModelScope.launch {
+                val verified = withContext(Dispatchers.IO) {
+                    appUpdateManager.findVerifiedPendingApk(info, info.tagName, cachedPath)
+                }
+                if (verified != null) {
+                    if (!appUpdateManager.canRequestPackageInstalls()) {
+                        _appUpdateState.value = _appUpdateState.value.copy(
+                            needsInstallPermission = true,
+                            statusMessage = "Aktifkan izin pasang aplikasi untuk Scholarin, lalu kembali ke aplikasi."
+                        )
+                        appUpdateManager.openInstallPermissionSettings()
+                        return@launch
+                    }
+                    _appUpdateState.value = _appUpdateState.value.copy(
+                        needsInstallPermission = false,
+                        statusMessage = "SHA-256 valid. Membuka pemasang sistem Android (data & progres aman)..."
+                    )
+                    appUpdateManager.launchApkInstaller(verified).onFailure { err ->
+                        statusMsgFlow.value = err.message ?: "Gagal membuka pemasang APK."
+                    }
+                    return@launch
+                }
+                _appUpdateState.value = _appUpdateState.value.copy(verifiedApkPath = null)
+                downloadAndInstallUpdate()
             }
             return
         }
@@ -1223,13 +1253,18 @@ class MainViewModel(
         )
         viewModelScope.launch(Dispatchers.IO) {
             db.mockExamDao().insert(sessionEntity)
-            // Feed every single Mock Exam answer back into BKT + Error DNA so the recursive system learns from timed pressure!
+            // Feed unlocked Mock Exam answers back into BKT + Error DNA, while isolating locked Blok 2..8 as DIAGNOSTIC so locks never leak!
+            val unlockedSet = uiState.value.adaptivePlan.skillStates
+                .filter { it.prerequisitesMet }
+                .map { it.nodeId }
+                .toSet()
             val mockAttempts = report.records.mapIndexed { idx, rec ->
+                val isUnlocked = rec.nodeId in unlockedSet
                 PracticeAttemptEntity(
                     id = "mockatt_${sessionEntity.id}_$idx",
                     nodeId = rec.nodeId,
                     topicLabel = "[MOCK ${report.blueprint.shortBadge}] ${rec.topicLabel}",
-                    difficulty = MasteryLevel.fromLevel(rec.targetLevel).code,
+                    difficulty = if (isUnlocked) MasteryLevel.fromLevel(rec.targetLevel).code else "DIAGNOSTIC",
                     isCorrect = rec.evaluation.isCorrect,
                     durationSeconds = rec.durationSeconds.coerceAtLeast(1),
                     errorTag = rec.evaluation.errorTag,
@@ -1239,15 +1274,21 @@ class MainViewModel(
                 )
             }
             db.practiceAttemptDao().upsertAll(mockAttempts)
-            report.records.filter { it.evaluation.isCorrect }.groupBy { it.nodeId }.forEach { (nid, list) ->
+            report.records.filter { it.evaluation.isCorrect && it.nodeId in unlockedSet }.groupBy { it.nodeId }.forEach { (nid, list) ->
                 db.masteryDao().addProblems(nid, list.size)
             }
             if (PromotionExamEngine.isPromotionBlueprint(report.blueprint.id) &&
-                report.scorePercent >= report.blueprint.passPercent
+                report.scorePercent >= report.blueprint.passPercent &&
+                report.verdict != "BELUM_LULUS"
             ) {
                 val parsed = PromotionExamEngine.parsePromotionBlueprint(report.blueprint.id)
                 if (parsed != null) {
                     val (nodeId, tgtLvl) = parsed
+                    if (tgtLvl >= 3) {
+                        db.masteryDao().getById(nodeId)?.let { curNode ->
+                            db.masteryDao().update(curNode.copy(stage = "PROVEN", proofNote = "Lulus Ujian Kenaikan Lv $tgtLvl (${report.scorePercent}%)"))
+                        }
+                    }
                     val title = if (tgtLvl == 3) "Lulus Ujian Kenaikan Blok!" else "Lulus Ujian Kenaikan Lv $tgtLvl!"
                     _lastLevelUpEvent.value = LevelUpEvent(
                         title = title,
@@ -1279,6 +1320,8 @@ class MainViewModel(
             it.nodeId in setOf("eng_academic_writing", "eng_writing_academic") && it.difficulty != "DIAGNOSTIC"
         }
         val eval = AcademicWritingEvaluator.evaluate(prompt, rawText, isZeroStart)
+        val chunkBreakdown = PatternLearningEngine.evaluateFullEssayChunkBreakdown(prompt, rawText)
+        val patSummary = chunkBreakdown.joinToString("||") { it.telemetryTag }
         if (eval.wordCount > 0) {
             viewModelScope.launch(Dispatchers.IO) {
                 db.practiceAttemptDao().insert(
@@ -1293,7 +1336,7 @@ class MainViewModel(
                         scratchpadStrokes = eval.overallScore,
                         scratchpadErases = eval.informalFlags.size,
                         detectedStepsCount = eval.paragraphCount,
-                        recognizedWorkflowNote = "${eval.wordCount} kata | Band ~${eval.estimatedBand} | ${eval.weakTagCodes.joinToString(",")}",
+                        recognizedWorkflowNote = "${eval.wordCount} kata | Band ~${eval.estimatedBand} | ${eval.weakTagCodes.joinToString(",")} || $patSummary",
                         coachingTip = eval.revisionActions.firstOrNull().orEmpty(),
                         createdAtEpoch = System.currentTimeMillis()
                     )
@@ -1305,11 +1348,119 @@ class MainViewModel(
                 }
                 ScholarinWidgetUpdater.refreshAll(context)
             }
-            statusMsgFlow.value = "Writing dievaluasi: ~Band ${eval.estimatedBand} (${eval.wordCount} kata · skor ${eval.overallScore}/100)."
+            val weakestPara = chunkBreakdown.minByOrNull { it.scorePercent }
+            val extra = weakestPara?.takeIf { !it.passed }?.let { " · Bagian terlemah: ${it.chunkTitle.substringBefore(":")} (${it.scorePercent}%)." }.orEmpty()
+            statusMsgFlow.value = "Writing dievaluasi: ~Band ${eval.estimatedBand} (${eval.wordCount} kata)$extra"
         } else {
             statusMsgFlow.value = "Tulis minimal beberapa kalimat dulu sebelum memeriksa."
         }
         return eval
+    }
+
+    fun submitWritingChunk(
+        prompt: WritingPrompt,
+        chunk: PatternChunkBlueprint,
+        draft: String,
+        durationSeconds: Int
+    ): PatternChunkEvaluation {
+        val ev = PatternLearningEngine.evaluateWritingChunk(prompt, chunk, draft)
+        if (ev.wordCount > 0) {
+            viewModelScope.launch(Dispatchers.IO) {
+                db.practiceAttemptDao().insert(
+                    PracticeAttemptEntity(
+                        id = "wrchk_${UUID.randomUUID().toString().take(8)}",
+                        nodeId = "eng_academic_writing",
+                        topicLabel = "[${chunk.shortLabel}] ${prompt.label}",
+                        difficulty = "${prompt.track}_CHUNK",
+                        isCorrect = ev.passed,
+                        durationSeconds = durationSeconds.coerceAtLeast(10),
+                        errorTag = ev.weakestSlot?.slotId?.uppercase() ?: "PAT_SOLID",
+                        scratchpadStrokes = ev.scorePercent,
+                        scratchpadErases = 0,
+                        detectedStepsCount = ev.slotChecks.count { it.passed },
+                        recognizedWorkflowNote = ev.telemetryTag,
+                        coachingTip = ev.specificRecommendation,
+                        createdAtEpoch = System.currentTimeMillis()
+                    )
+                )
+                db.masteryDao().addMinutes("eng_academic_writing", (durationSeconds / 60).coerceAtLeast(1))
+                ScholarinWidgetUpdater.refreshAll(context)
+            }
+            statusMsgFlow.value = if (ev.passed) {
+                "${chunk.shortLabel} LULUS (${ev.scorePercent}%)! Lanjut ke bagian berikutnya."
+            } else {
+                "${chunk.shortLabel} (${ev.scorePercent}%): perbaiki slot '${ev.weakestSlot?.label ?: "pola"}'."
+            }
+        } else {
+            statusMsgFlow.value = "Tulis minimal 1-2 kalimat sesuai Kartu Pola dulu."
+        }
+        return ev
+    }
+
+    fun submitSpeakingChunk(
+        chunk: PatternChunkBlueprint,
+        promptText: String,
+        transcript: String,
+        dsp: OralDspMetrics? = null
+    ): PatternChunkEvaluation {
+        val ev = PatternLearningEngine.evaluateSpeakingChunk(chunk, promptText, transcript, dsp)
+        if (ev.wordCount > 0 || (dsp?.speechDetected == true)) {
+            viewModelScope.launch(Dispatchers.IO) {
+                val targetNode = if (chunk.trackKey == "ORAL_MATH") "eng_oral_math" else "eng_interview_academic"
+                db.practiceAttemptDao().insert(
+                    PracticeAttemptEntity(
+                        id = "spchk_${UUID.randomUUID().toString().take(8)}",
+                        nodeId = targetNode,
+                        topicLabel = "[${chunk.shortLabel}] ${promptText.take(40)}",
+                        difficulty = "${chunk.trackKey}_CHUNK",
+                        isCorrect = ev.passed,
+                        durationSeconds = (dsp?.activeSpeechSeconds?.toInt() ?: 15).coerceAtLeast(5),
+                        errorTag = ev.weakestSlot?.slotId?.uppercase() ?: "PAT_SOLID",
+                        scratchpadStrokes = ev.scorePercent,
+                        scratchpadErases = 0,
+                        detectedStepsCount = ev.slotChecks.count { it.passed },
+                        recognizedWorkflowNote = ev.telemetryTag,
+                        coachingTip = ev.specificRecommendation,
+                        createdAtEpoch = System.currentTimeMillis()
+                    )
+                )
+                db.masteryDao().addMinutes(targetNode, 2)
+                ScholarinWidgetUpdater.refreshAll(context)
+            }
+            statusMsgFlow.value = if (ev.passed) {
+                "Speaking ${chunk.shortLabel} LULUS (${ev.scorePercent}%)!"
+            } else {
+                "Speaking ${chunk.shortLabel} (${ev.scorePercent}%): ${ev.weakestSlot?.label ?: "perbaiki struktur"}."
+            }
+        } else {
+            statusMsgFlow.value = "Rekam suara atau aktifkan Transkrip/tulis ucapanmu dulu."
+        }
+        return ev
+    }
+
+    fun recordStemStageCheckpoint(
+        nodeId: String,
+        topicLabel: String,
+        checkpoint: StemMicroCheckpoint,
+        passed: Boolean
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val score = if (passed) 95 else 25
+            db.practiceAttemptDao().insert(
+                PracticeAttemptEntity(
+                    id = "stchk_${UUID.randomUUID().toString().take(8)}",
+                    nodeId = nodeId,
+                    topicLabel = "[${checkpoint.title}] $topicLabel",
+                    difficulty = "PAT_STAGE",
+                    isCorrect = passed,
+                    durationSeconds = 8,
+                    errorTag = if (passed) "PAT_SOLID" else "KONSEP_DASAR",
+                    recognizedWorkflowNote = "PAT_ID=${checkpoint.chunkId};PAT_MODE=CHUNK;PAT_SCORE=$score;PAT_SLOTS=stage_${checkpoint.stageNumber}:${if (passed) 1 else 0}",
+                    coachingTip = if (passed) checkpoint.whyCorrect else checkpoint.whyTrapFails,
+                    createdAtEpoch = System.currentTimeMillis()
+                )
+            )
+        }
     }
 
     fun triggerPushReminderTest() {
@@ -1442,9 +1593,24 @@ class MainViewModel(
         markPlannedDateIso: String? = null
     ) {
         viewModelScope.launch(Dispatchers.IO) {
+            // Preserve each existing DB row's original linkedId/title/category/autoBlockApps so prerequisite-gated
+            // display copies NEVER permanently overwrite Tue-Sun curriculum rows or manual Blokir OFF toggles!
+            val existingById = db.scheduleDao().getAllOnce().associateBy { it.id }
             val persistable = updatedBlocks
                 .filter { it.category != "DIAGNOSTIC" }
-                .map { it.copy(dayOfWeek = dayOfWeek, autoBlockApps = it.isEnabled && it.category != "ADMIN") }
+                .map { draft ->
+                    val orig = existingById[draft.id]
+                    if (orig != null) {
+                        orig.copy(
+                            dayOfWeek = dayOfWeek,
+                            startMinuteOfDay = draft.startMinuteOfDay,
+                            durationMinutes = draft.durationMinutes,
+                            isEnabled = draft.isEnabled
+                        )
+                    } else {
+                        draft.copy(dayOfWeek = dayOfWeek, autoBlockApps = draft.isEnabled && draft.category != "ADMIN")
+                    }
+                }
             if (persistable.isNotEmpty()) {
                 db.scheduleDao().upsertAll(persistable)
             }
@@ -1503,6 +1669,10 @@ class MainViewModel(
     }
 
     fun startEnglishTranscript() {
+        if (oralMeterFlow.value.isRecording) {
+            statusMsgFlow.value = "Selesaikan rekaman audio dulu sebelum mengaktifkan Transkrip ASR agar mikrofon tidak bentrok."
+            return
+        }
         speechTranscriber.startListening()
     }
 

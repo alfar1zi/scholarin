@@ -128,13 +128,14 @@ class AppBlockerAccessibilityService : AccessibilityService(), KoinComponent {
             .getOrNull()
             ?.takeIf { it.isNotBlank() && !AppBlockerRuleEvaluator.isSystemTransientPackage(it) && it != packageName }
             ?.let { visible.add(it) }
-        if (eventPkg != null && !AppBlockerRuleEvaluator.isSystemTransientPackage(eventPkg) && eventPkg != packageName) {
+        if (visible.isEmpty() && eventPkg != null && !AppBlockerRuleEvaluator.isSystemTransientPackage(eventPkg) && eventPkg != packageName) {
             visible.add(eventPkg)
         }
         return visible
     }
 
     private fun evaluateVisibleWindows(eventPkg: String?) {
+        if (!::overlayManager.isInitialized) return
         val nowEpoch = System.currentTimeMillis()
         val visiblePackages = collectVisibleAppPackages(eventPkg)
 
@@ -181,10 +182,10 @@ class AppBlockerAccessibilityService : AccessibilityService(), KoinComponent {
             }
         }
 
-        // Only dismiss an active overlay if the user intentionally moved to a non-launcher whitelisted app
-        // (never auto-dismiss on OEM launcher focus right after GLOBAL_ACTION_HOME kicked a blocked app)
+        // Only dismiss an active overlay if NOT locked in Strict Mode cooldown and user intentionally moved to a non-launcher app
         if (overlayManager.isShowing()) {
-            val graceActive = (nowEpoch - lastOverlayShowEpoch) < 1_800L
+            val graceMs = if (latestSettings.strictModeEnabled) 31_000L else 1_800L
+            val graceActive = (nowEpoch - lastOverlayShowEpoch) < graceMs
             val allAreLaunchers = visiblePackages.all { it in AppBlockerRuleEvaluator.LAUNCHER_PACKAGES }
             if (!graceActive && !allAreLaunchers) {
                 overlayManager.dismiss()
@@ -267,11 +268,11 @@ class AppBlockerAccessibilityService : AccessibilityService(), KoinComponent {
     }
 
     override fun onInterrupt() {
-        overlayManager.dismiss()
+        if (::overlayManager.isInitialized) overlayManager.dismiss()
     }
 
     override fun onDestroy() {
-        overlayManager.dismiss()
+        if (::overlayManager.isInitialized) overlayManager.dismiss()
         serviceScope.cancel()
         super.onDestroy()
     }

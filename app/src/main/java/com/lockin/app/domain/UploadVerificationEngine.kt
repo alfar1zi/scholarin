@@ -270,16 +270,18 @@ object UploadVerificationEngine {
 
         if (isJlpt || cat == "LANGUAGE_JLPT") {
             val match = Regex("(?i)\\bN([1-5])\\b").find(raw)
-            val lvl = match?.groupValues?.get(1)?.toDoubleOrNull() ?: 5.0
+            val lvl = match?.groupValues?.get(1)?.toDoubleOrNull()
+                ?: return VerificationResult(false, "Sertifikat JLPT terdeteksi, namun level N1-N5 tidak terbaca jelas.", wordCount = wordCount)
             val pts = ((6 - lvl) * 4).toInt()
             return VerificationResult(true, "JLPT N${lvl.toInt()} terverifikasi.", extractedScore = lvl, verifiedPoints = pts, detectedKeywords = listOf("JLPT"), wordCount = wordCount)
         }
 
         val toeflMatch = Regex("(?i)(?:total\\s*score|toefl\\s*ibt|score)[^0-9]{0,16}(1[0-2][0-9]|[6-9][0-9])(?![0-9])").find(raw)
         val toeflScore = toeflMatch?.groupValues?.get(1)?.toDoubleOrNull()?.takeIf { it in 60.0..120.0 }
+            ?: return VerificationResult(false, "Sertifikat TOEFL terdeteksi, namun Total Score (60-120) tidak terbaca jelas.", wordCount = wordCount)
         return VerificationResult(
             true,
-            if (toeflScore != null) "TOEFL iBT ${toeflScore.toInt()} terverifikasi." else "Sertifikat bahasa terverifikasi.",
+            "TOEFL iBT ${toeflScore.toInt()} terverifikasi.",
             extractedScore = toeflScore,
             verifiedPoints = 8,
             detectedKeywords = listOf("TOEFL"),
@@ -288,9 +290,12 @@ object UploadVerificationEngine {
     }
 
     private fun verifyStandardizedTest(lower: String, raw: String, wordCount: Int): VerificationResult {
-        val tokenPatterns = listOf(
-            "SAT" to Regex("\\bsat\\b"),
-            "ACT" to Regex("\\bact\\b"),
+        // Require explicit uppercase SAT/ACT or exam-specific phrases so prose words "sat" / "act" NEVER spoof MIT/KAIST gates!
+        val rawCaseSensitive = listOf(
+            "SAT" to Regex("\\bSAT\\b"),
+            "ACT" to Regex("\\bACT\\b")
+        )
+        val lowerPatterns = listOf(
             "UTBK" to Regex("\\butbk\\b"),
             "SNBT" to Regex("\\bsnbt\\b"),
             "AP CALCULUS" to Regex("\\bap\\s+calculus\\b"),
@@ -299,14 +304,16 @@ object UploadVerificationEngine {
             "COLLEGE BOARD" to Regex("\\bcollege\\s+board\\b"),
             "SNPMB" to Regex("\\bsnpmb\\b")
         )
-        val hits = tokenPatterns.filter { (_, rx) -> rx.containsMatchIn(lower) }.map { it.first }
+        val hits = rawCaseSensitive.filter { (_, rx) -> rx.containsMatchIn(raw) }.map { it.first } +
+            lowerPatterns.filter { (_, rx) -> rx.containsMatchIn(lower) }.map { it.first }
         if (hits.isEmpty()) {
             return VerificationResult(false, "Tidak terdeteksi skor Standardized Test resmi (SAT/ACT/UTBK/IB/A-Level).", wordCount = wordCount)
         }
-        val labeledScore = Regex("(?i)(?:total|composite|overall|skor|score|sat|utbk)[^0-9]{0,18}(1[0-6][0-9]{2}|[4-9][0-9]{2})(?![0-9])").find(raw)
+        val labeledScore = Regex("(?i)(?:total|composite|overall|skor|score|sat|act|utbk)[^0-9]{0,18}(1[0-6][0-9]{2}|[4-9][0-9]{2}|3[0-6]|[1-2][0-9])(?![0-9])").find(raw)
         val score = labeledScore?.groupValues?.get(1)?.toDoubleOrNull()
-        if (score == null && wordCount < 10) {
-            return VerificationResult(false, "Dokumen Standardized Test (${hits.first()}) terlalu singkat ($wordCount kata) dan skor angka belum terbaca.", wordCount = wordCount)
+        val hasOfficialAnchor = Regex("(?i)\\b(college\\s+board|snpmb|utbk|snbt|ib\\s+diploma|cambridge|edexcel|score\\s+report|composite\\s+score)\\b").containsMatchIn(raw)
+        if (score == null && !hasOfficialAnchor) {
+            return VerificationResult(false, "Kata '${hits.first()}' ditemukan, namun skor angka resmi atau kop penyelenggara (College Board/SNPMB/Cambridge) tidak terbaca.", wordCount = wordCount)
         }
         return VerificationResult(true, "Standardized Test terverifikasi (${hits.first()}).", extractedScore = score ?: 1.0, verifiedPoints = 20, detectedKeywords = hits, wordCount = wordCount)
     }
@@ -318,6 +325,9 @@ object UploadVerificationEngine {
         docTitleHint: String = ""
     ): VerificationResult = withContext(Dispatchers.IO) {
         if (!file.exists()) return@withContext VerificationResult(false, "File tidak ditemukan.")
+        if (file.length() > 25L * 1024L * 1024L) {
+            return@withContext VerificationResult(false, "Ukuran berkas melebihi batas 25 MB. Kompres PDF/foto sebelum mengunggah.")
+        }
         val bytes = file.readBytes()
         val hash = sha256Hex(bytes)
 

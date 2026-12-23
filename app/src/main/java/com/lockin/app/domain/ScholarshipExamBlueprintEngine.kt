@@ -154,12 +154,22 @@ object ScholarshipExamBlueprintEngine {
             }
         }
         val shuffled = rawSlots.shuffled(rng)
+        val seenQuestions = mutableSetOf<String>()
         return shuffled.mapIndexed { idx, (nodeId, lvl) ->
-            val prob = PracticeAndPromptGenerator.generateMathOrPhysicsProblem(
+            var prob = PracticeAndPromptGenerator.generateMathOrPhysicsProblem(
                 nodeId = nodeId,
                 seed = seed + (idx + 1) * 7919L,
                 forcedLevel = lvl
             )
+            var attempt = 1
+            while (!seenQuestions.add(prob.question) && attempt <= 20) {
+                prob = PracticeAndPromptGenerator.generateMathOrPhysicsProblem(
+                    nodeId = nodeId,
+                    seed = seed + (idx + 1) * 7919L + attempt * 104729L,
+                    forcedLevel = lvl
+                )
+                attempt++
+            }
             MockQuestionItem(
                 index = idx + 1,
                 problem = prob,
@@ -227,9 +237,10 @@ object ScholarshipExamBlueprintEngine {
             else -> "Tempo sehat (${avgSec}d/soal, selesai dalam ${totalElapsedSeconds / 60}m ${totalElapsedSeconds % 60}d)."
         }
 
+        val withinTime = totalElapsedSeconds <= timeLimitSec + 15
         val verdict = when {
-            scorePct >= blueprint.competitivePercent && totalElapsedSeconds <= timeLimitSec -> "LULUS_KOMPETITIF"
-            scorePct >= blueprint.passPercent -> "LULUS_PERBATASAN"
+            scorePct >= blueprint.competitivePercent && withinTime -> "LULUS_KOMPETITIF"
+            scorePct >= blueprint.passPercent && withinTime -> "LULUS_PERBATASAN"
             else -> "BELUM_LULUS"
         }
         val verdictLabel = when (verdict) {

@@ -3,5 +3,6 @@
     <include domain="database" path="." />
     <include domain="file" path="docs/" />
     <include domain="file" path="audio/" />
+    <include domain="file" path="datastore/" />
     <include domain="sharedpref" path="." />
 </full-backup-content>

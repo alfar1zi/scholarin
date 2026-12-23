@@ -45,6 +45,7 @@ class DailyVibeWidgetProvider : AppWidgetProvider() {
             val oral = runCatching { deps.db.oralRecordingDao().getAllOnce() }.getOrDefault(emptyList())
             val nodes = runCatching { deps.db.masteryDao().getAllOnce() }.getOrDefault(emptyList())
             val schedules = runCatching { deps.db.scheduleDao().getAllOnce() }.getOrDefault(emptyList())
+            val mocks = runCatching { deps.db.mockExamDao().getAllOnce() }.getOrDefault(emptyList())
 
             val data = WidgetDataAggregator.buildDailyVibe(
                 nowEpoch = now,
@@ -53,7 +54,8 @@ class DailyVibeWidgetProvider : AppWidgetProvider() {
                 oralRecordings = oral,
                 masteryNodes = nodes,
                 schedules = schedules,
-                settings = settings
+                settings = settings,
+                mockExamSessions = mocks
             )
 
             val cardBmp = WidgetStickerRenderer.renderDailyVibeCard(context, data)

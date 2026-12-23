@@ -125,13 +125,12 @@ class DatabaseInitializer(
                 })
             }
 
-            // Non-destructive repair for legacy schedule links (never overwrite live synced deadlines)
+            // Non-destructive repairs that also run on OTA upgrades for existing installs
             db.scheduleDao().repairLinkedId("proj_kalman_imu", "proj_imu_kalman")
             db.scheduleDao().repairLinkedId("proj_embedded_pid", "proj_webots_autonomy")
-            if (!settings.initialSeedDone) {
-                db.scholarshipDao().updateDeadlineEpoch("icl_eee_ai", 1799949600000L)
-                db.scholarshipDao().updateDeadlineEpoch("eth_zurich_cs", 1809122340000L)
-            }
+            db.scholarshipDao().updateDeadlineEpoch("icl_eee_ai", 1799949600000L)
+            db.scholarshipDao().updateDeadlineEpoch("eth_zurich_cs", 1809122340000L)
+            db.scholarshipDao().updateDeadlineEpoch("mit_eecs", 1799211540000L)
 
             db.blockerDao().insertRulesIgnore(
                 listOf(

@@ -315,11 +315,12 @@ fun ScratchpadCanvasDialog(
                     ) {
                         LiquidGlassButton(
                             onClick = {
+                                if (analyzing) return@LiquidGlassButton
                                 persistDraft()
                                 if (analysisResult != null) {
                                     analysisResult?.let(onAnalysisComplete)
                                     onDismiss()
-                                } else if (strokes.isNotEmpty() && !analyzing) {
+                                } else if (strokes.isNotEmpty()) {
                                     analyzing = true
                                     val snapshotStrokes = strokes.toList()
                                     val curErases = erasesCount
@@ -334,6 +335,7 @@ fun ScratchpadCanvasDialog(
                                     onDismiss()
                                 }
                             },
+                            enabled = !analyzing,
                             modifier = Modifier.weight(0.36f)
                         ) {
                             Text("Simpan", color = LockInColors.Ink, fontWeight = FontWeight.SemiBold, maxLines = 1)
@@ -780,6 +782,10 @@ private suspend fun analyzeInkWorkflow(
     val recognized = normalizedLines.joinToString(" | ")
     val telemetry = ScratchpadAnalyzer.analyzeGeometry(pointLists, erasesCount, normalizedLines)
     val stepAudit = ScratchpadAnalyzer.auditDerivationLines(normalizedLines, expectedAnswer, solutionSteps)
+    val auditSummaryRich = buildString {
+        if (stepAudit.firstErrorLine != null) append("Baris #${stepAudit.firstErrorLine}: ")
+        append(stepAudit.summary)
+    }
 
     ScratchpadAnalysisResult(
         recognizedText = recognized,
@@ -789,7 +795,7 @@ private suspend fun analyzeInkWorkflow(
         efficiencyRating = telemetry.efficiencyRating,
         workflowFeedback = telemetry.workflowFeedback,
         candidateAnswer = telemetry.candidateAnswer,
-        stepAuditSummary = stepAudit.summary,
+        stepAuditSummary = auditSummaryRich,
         renderedPngBytes = pngBytes
     )
 }

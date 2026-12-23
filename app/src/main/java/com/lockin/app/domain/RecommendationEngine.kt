@@ -37,17 +37,28 @@ object RecommendationEngine {
             )
         }
 
-        // Only count actionable open target scholarships (never let ineligible DREAM_REACH like MIT hijack urgent doc alerts)
+        // Only count actionable open target scholarships (respect mextEnabled; never let unrelated DREAM_REACH hijack urgent doc alerts)
         val nearestOpen = scholarships
-            .filter { it.status == "OPEN" && it.targetTier != "DREAM_REACH" && it.deadlineEpoch > nowEpoch }
+            .filter {
+                it.status == "OPEN" &&
+                    it.targetTier != "DREAM_REACH" &&
+                    it.deadlineEpoch > nowEpoch &&
+                    (mextEnabled || !it.id.startsWith("mext_"))
+            }
             .minByOrNull { it.deadlineEpoch }
 
-        val daysToNearest = nearestOpen?.let { ((it.deadlineEpoch - nowEpoch) / 86_400_000L) } ?: 999L
+        val daysToNearest = nearestOpen?.let {
+            java.time.temporal.ChronoUnit.DAYS.between(
+                WibTimeConverter.toWibDate(nowEpoch),
+                WibTimeConverter.toWibDate(it.deadlineEpoch)
+            ).coerceAtLeast(0L)
+        } ?: 999L
 
         val urgentDoc = documents
             .filter { it.localFileUri.isNullOrBlank() || (it.status != "READY" && it.status != "SUBMITTED") }
+            .filter { nearestOpen == null || it.scholarshipId == null || it.scholarshipId == nearestOpen.id }
             .filter { it.category in setOf("LEGAL", "REFERENCE", "MEDICAL", "LANGUAGE") || daysToNearest <= 45 }
-            .minByOrNull { it.dueDateEpoch }
+            .minByOrNull { if (it.dueDateEpoch > 0L) it.dueDateEpoch else Long.MAX_VALUE }
 
         if (urgentDoc != null && (daysToNearest <= 21 || (daysToNearest <= 50 && urgentDoc.category == "LEGAL"))) {
             return NextActionRecommendation(

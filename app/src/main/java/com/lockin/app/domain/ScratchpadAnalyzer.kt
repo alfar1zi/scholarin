@@ -161,20 +161,21 @@ object ScratchpadAnalyzer {
     fun normalizeMathOcr(lines: List<String>): List<String> {
         return lines.mapNotNull { raw ->
             var s = raw.trim()
-                .replace(Regex("(?<=\\d),(?=\\d{3}(?:\\D|$))"), "")
+                .replace(Regex("(?<=\\b[1-9]\\d{0,2}),(?=\\d{3}(?:,\\d{3})*(?:\\D|$))"), "")
                 .replace("\u2212", "-")
                 .replace("\u2013", "-")
                 .replace("\u2014", "-")
                 .replace("\u00D7", "*")
                 .replace("\u00F7", "/")
                 .replace("\u221A", "sqrt")
-                .replace(",", ".")
+                // Only convert decimal comma (digit,digit) without corrupting coordinates "(3, 4)" or lists "2, 5"
+                .replace(Regex("(?<=\\d),(?=\\d)"), ".")
                 .replace(Regex("\\s+"), " ")
-            // Replace O/o adjacent to numbers or math operators with 0
-            s = s.replace(Regex("(?<=[0-9.=+\\-*/^(])[Oo]|[Oo](?=[0-9.=+\\-*/^)])"), "0")
+            // Replace O/o adjacent to numbers or math operators with 0 (preserve "log", "cos", "mod")
+            s = s.replace(Regex("(?<=[0-9.=+\\-*/^(])[Oo](?![a-zA-Z])|(?<![a-zA-Z])[Oo](?=[0-9.=+\\-*/^)])"), "0")
             s = s.replace(Regex("(?<==\\s?)[Oo](?=\\s*$)"), "0")
-            // Replace l/I adjacent to digits with 1
-            s = s.replace(Regex("(?<=\\d)[lI]|[lI](?=\\d)"), "1")
+            // Replace l/I adjacent to digits with 1 ONLY when NOT starting a math function (ln, log) or current label (I1/I2)
+            s = s.replace(Regex("(?<=\\d)[lI](?![a-zA-Z])|(?<![a-zA-Z])l(?=\\d)"), "1")
             s = s.trim()
             s.takeIf { it.isNotBlank() }
         }

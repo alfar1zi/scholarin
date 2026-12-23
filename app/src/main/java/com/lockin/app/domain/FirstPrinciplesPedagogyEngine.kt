@@ -54,7 +54,7 @@ object FirstPrinciplesPedagogyEngine {
             }
         }
 
-        val finalHints = if (problem.hints.size >= 3 && problem.hints.first().contains("Prinsip")) {
+        val finalHints = if (problem.hints.size >= 3) {
             problem.hints
         } else {
             listOf(
@@ -76,7 +76,31 @@ object FirstPrinciplesPedagogyEngine {
         val q = p.question.lowercase()
 
         return when {
-            id.contains("rad") || q.contains("sqrt(") && q.contains("= x") -> ArchetypeSpec(
+            p.nodeId == "math_b8_logic" -> ArchetypeSpec(
+                intro = "Ini adalah soal Logika Formal & Berpikir Algoritmik (inti tes masuk CS Debrecen & TU Delft CST). Prinsip dasarnya: logika dinilai dari nilai kebenaran tabelnya. Implikasi P -> Q ekuivalen dengan kontraposisi ~Q -> ~P (bukan konvers Q -> P), De Morgan membalik DAN <-> ATAU, dan trace pseudocode harus dijalankan teliti iterasi demi iterasi.",
+                hint1 = "Tipe: Logika / Algoritma CST. Prinsip dasar: untuk ekuivalensi proposisi, fokus pada arah panah & pembalikan operator; untuk pseudocode/rekursi, buat tabel kecil (i, acc) atau unroll dari base case f(1).",
+                hint2 = "Tuliskan bentuk simbolik atau tabel iterasi kecil di Canvas (jangan hanya dibayangkan di kepala agar tidak meleset 1 langkah / off-by-one).",
+                hint3 = "Cek jebakan klasik: negasi '>' adalah '<=' (tanda sama dengan masuk), proper subset dikurangi 1, Pigeonhole ditambah +1 dari skenario terburuk, dan De Morgan wajib mengubah DAN menjadi ATAU.",
+                stepTitles = listOf("Identifikasi Aturan Logika / Base Case Algoritma", "Terapkan Transformasi / Trace Iterasi", "Cek Jebakan Batas (Off-by-One / Negasi)"),
+                closingCheckNote = "Verifikasi ulang arah implikasi, operator DAN/ATAU, atau nilai iterasi terakhir loop/rekursi."
+            )
+            p.nodeId == "jp_mext_n5_n4" -> ArchetypeSpec(
+                intro = "Ini adalah soal Bahasa Jepang Dasar MEXT (JLPT N5-N4). Prinsip dasarnya: bahasa Jepang berpola SOV (Subjek - Objek - Predikat) di mana partikel (wa, ga, wo, ni, de, kara, made) mengunci fungsi kata benda secara eksak.",
+                hint1 = "Tipe: Tata Bahasa & Pola Jepang MEXT. Identifikasi dulu apakah kata kerja membutuhkan objek langsung (wo), lokasi aksi (de), atau tujuan/waktu (ni).",
+                hint2 = "Perhatikan konjugasi sopan (-masu / -mashita / -masen) dan bentuk sambung (-te) sebelum memilih jawaban akhir.",
+                hint3 = "Baca ulang seluruh kalimat dari belakang (predikat/kata kerja) ke depan untuk memastikan partikel dan tenses cocok.",
+                stepTitles = listOf("Identifikasi Predikat & Pola Partikel", "Cocokkan Konjugasi / Kosakata", "Uji Baca Kalimat Utuh"),
+                closingCheckNote = "Pastikan tidak tertukar antara partikel lokasi diam/tujuan (ni) dan lokasi aksi (de)."
+            )
+            ResearchEngineeringProblemGenerator.isFrontierNode(p.nodeId) -> ArchetypeSpec(
+                intro = "Ini adalah soal Riset & Principal Engineering (${p.topicLabel}). Prinsip dasarnya: kunci dulu model matematis/fisis utamanya, periksa konsistensi dimensi dan batas stabilitas (mis. probabilitas [0,1], Nyquist >= 2*f_max, |z| < 1, atau satuan nm/ms), lalu selesaikan secara presisi.",
+                hint1 = "Tipe: ${p.topicLabel}. Kunci rumus inti, satuan target, dan syarat batas sistem sebelum memasukkan angka.",
+                hint2 = "Tuliskan persamaan simbolik langkah pertama di baris 1 Canvas (jaga presisi pecahan/desimal sebelum pembulatan akhir).",
+                hint3 = "Lakukan sanity check orde besar & dimensi fisis/matematis sebelum mengirim hasil akhir.",
+                stepTitles = listOf("Kunci Model Matematis & Batas Sistem", "Susun Persamaan Simbolik & Hitung Presisi", "Validasi Dimensi & Orde Besar"),
+                closingCheckNote = "Pastikan hasil akhir memenuhi syarat batas fisis/probabilistik dan satuan yang diminta soal."
+            )
+            id.contains("rad") || (q.contains("sqrt(") && q.contains("= x")) -> ArchetypeSpec(
                 intro = "Ini adalah persamaan bentuk akar (radical equation) dengan satu jebakan klasik yang paling sering menggugurkan peserta tes: akar palsu (extraneous root). Secara prinsip dasar, simbol akar kuadrat sqrt(...) hanya menghasilkan bilangan tidak negatif (>= 0), sedangkan proses menguadratkan kedua ruas menghapus informasi tanda positif/negatif.",
                 hint1 = "Tipe: Persamaan Bentuk Akar. Prinsip dasar: hasil akar kuadrat tidak pernah negatif (>= 0). Sebelum menguadratkan, kunci dulu syarat batas ruas kanan >= 0 agar akar palsu otomatis tersaring di akhir.",
                 hint2 = "Kuadratkan kedua ruas untuk membebaskan variabel dari dalam akar. Hati-hati saat menjabarkan bentuk (x - b)^2: jangan lupa suku tengah -2bx (bukan sekadar x^2 - b^2!).",
@@ -84,7 +108,7 @@ object FirstPrinciplesPedagogyEngine {
                 stepTitles = listOf("Kunci Syarat Batas (Domain Constraint)", "Hilangkan Akar dengan Menguadratkan Kedua Ruas", "Ubah ke Persamaan Kuadrat & Faktorkan", "Validasi ke Persamaan Awal (Saring Akar Palsu)"),
                 closingCheckNote = "Pastikan kandidat yang kamu pilih memenuhi syarat batas ruas kanan >= 0 dan membuat ruas kiri = ruas kanan saat disubstitusi balik."
             )
-            id.contains("vieta") -> ArchetypeSpec(
+            id.contains("vieta") || id.contains("alg1_quad") || id.contains("alg4_recip") || id.contains("alg4_cubes") -> ArchetypeSpec(
                 intro = "Ini adalah soal simetri akar kuadrat berbasis Teorema Vieta. Prinsip dasarnya: kamu TIDAK perlu mencari x_1 dan x_2 satu per satu memakai rumus ABC. Cukup pakai jumlah akar (x_1 + x_2 = -b/a) dan hasil kali akar (x_1 * x_2 = c/a).",
                 hint1 = "Tipe: Identitas Simetri Akar (Vieta). Prinsip dasar: hindari mencari akar satu per satu yang rawan bilangan irasional. Ekstrak langsung nilai (x_1 + x_2) dan (x_1 * x_2) dari koefisien persamaan.",
                 hint2 = "Tulis identitas aljabarnya dulu: x_1^2 + x_2^2 = (x_1 + x_2)^2 - 2*x_1*x_2 (atau untuk pangkat tiga: (x_1 + x_2)^3 - 3*x_1*x_2*(x_1 + x_2)). Hati-hati lupa faktor pengali 2 atau 3!",
@@ -108,7 +132,15 @@ object FirstPrinciplesPedagogyEngine {
                 stepTitles = listOf("Ubah Logaritma ke Bentuk Eksponen (a^p = u)", "Isolasi Variabel x", "Validasi Syarat Numerus > 0"),
                 closingCheckNote = "Pastikan kamu menghitung pangkat a^p (bukan perkalian a * p) dan numerus di dalam log bernilai positif."
             )
-            id.contains("exp") || q.contains("^(") && p.nodeId == "math_b1_algebra" -> ArchetypeSpec(
+            id.contains("expsub") -> ArchetypeSpec(
+                intro = "Ini adalah persamaan eksponensial kuadratik (seperti 4^x - a*2^x + b = 0). Prinsip dasarnya: kenali bahwa 4^x = (2^x)^2, lalu pakai substitusi u = 2^x (dengan syarat u > 0) untuk mengubahnya menjadi persamaan kuadrat standar.",
+                hint1 = "Tipe: Eksponensial Bentuk Kuadrat. Prinsip dasar: misalkan u = 2^x (atau u = 3^x) dengan syarat u > 0 karena fungsi eksponen selalu positif.",
+                hint2 = "Ubah 4^x menjadi u^2 sehingga terbentuk u^2 - s*u + p = 0, lalu faktorkan untuk mencari u_1 dan u_2.",
+                hint3 = "Kembalikan ke x lewat 2^x = u_1 dan 2^x = u_2 (buang jika ada u <= 0), lalu jumlahkan atau pilih sesuai permintaan soal.",
+                stepTitles = listOf("Substitusi u = a^x (Syarat u > 0)", "Faktorkan Persamaan Kuadrat dalam u", "Kembalikan ke x & Uji Balik"),
+                closingCheckNote = "Pastikan kamu mencari nilai x (pangkatnya), bukan berhenti di nilai u = 2^x!"
+            )
+            id.contains("exp") || (q.contains("^(") && p.nodeId == "math_b1_algebra") -> ArchetypeSpec(
                 intro = "Ini adalah persamaan eksponensial. Prinsip dasarnya adalah sifat satu-ke-satu fungsi eksponen: jika basis kedua ruas sudah sama (a^u = a^v dengan a > 0, a != 1), maka pangkatnya pasti sama (u = v).",
                 hint1 = "Tipe: Persamaan Eksponensial. Prinsip dasar: samakan dulu bilangan pokok (basis) di ruas kiri dan kanan sebelum menyamakan pangkatnya.",
                 hint2 = "Ubah angka konstanta di ruas kanan menjadi bentuk pangkat dari basis ruas kiri (mis. 8 = 2^3, 27 = 3^3), lalu tulis persamaan pangkat u = v.",
@@ -123,6 +155,14 @@ object FirstPrinciplesPedagogyEngine {
                 hint3 = "Selesaikan untuk parameter yang dicari, dan perhatikan syarat tambahan soal (mis. k > 0 atau k bilangan bulat positif).",
                 stepTitles = listOf("Identifikasi Koefisien a, b, c", "Terapkan Syarat Diskriminan D = b^2 - 4ac = 0", "Selesaikan & Cek Syarat Parameter"),
                 closingCheckNote = "Masukkan kembali parameter ke b^2 - 4ac untuk memastikan hasilnya tepat 0 dan sesuai syarat tanda di soal."
+            )
+            p.nodeId == "math_b7_matrices_vectors" -> ArchetypeSpec(
+                intro = "Ini adalah soal Matriks & Vektor (fondasi langsung Robotika & Computer Vision). Prinsip dasarnya: determinan 2x2 mengukur faktor skala luas (ad - bc, matriks singular saat det = 0), trace = jumlah eigenvalue, sedangkan dot product u . v = |u||v|cos(theta) bernilai 0 tepat saat dua vektor saling tegak lurus.",
+                hint1 = "Tipe: Matriks & Vektor. Prinsip dasar: determinan 2x2 adalah ad - bc; tegak lurus artinya dot product = 0; jumlah semua eigenvalue sama dengan Trace(A); untuk det(kA) matriks nxn, skala keluar menjadi k^n.",
+                hint2 = "Tulis komponen elemen matriks/vektor rapi sejajar baris demi baris agar perkalian silang atau penjumlahan komponen x, y, z tidak tertukar.",
+                hint3 = "Hati-hati tanda minus ganda pada ad - bc (mengurangi bilangan negatif berarti menambah!) dan cek dimensi matriks saat menarik skalar k keluar dari determinan.",
+                stepTitles = listOf("Tulis Aturan Matriks / Trace / Dot Product", "Hitung Perkalian Elemen per Elemen", "Cek Tanda Minus & Hasil Akhir"),
+                closingCheckNote = "Periksa ulang operasi pengurangan ad - bc dan pastikan tidak menjumlahkan ad + bc."
             )
             id.contains("rem") || q.contains("teorema sisa") || q.contains("polinomial") -> ArchetypeSpec(
                 intro = "Ini adalah soal Teorema Sisa Polinomial. Prinsip dasarnya: jika polinomial P(x) dibagi (x - a), maka P(x) = (x - a)Q(x) + S. Saat x = a, suku (x - a)Q(x) lenyap menjadi 0 sehingga sisa pembagiannya langsung sama dengan P(a).",
@@ -172,21 +212,13 @@ object FirstPrinciplesPedagogyEngine {
                 stepTitles = listOf("Identifikasi Struktur Hitung (Urutan / Komplemen / Venn)", "Susun Formula Hitung", "Sederhanakan & Verifikasi Syarat"),
                 closingCheckNote = "Cek apakah jawabanmu masih berupa komplemen (mis. P(keduanya gagal) alih-alih 1 - P(keduanya gagal))."
             )
-            p.nodeId == "math_b7_matrices_vectors" -> ArchetypeSpec(
-                intro = "Ini adalah soal Matriks & Vektor (fondasi langsung Robotika & Computer Vision). Prinsip dasarnya: determinan 2x2 mengukur faktor skala luas (ad - bc, matriks singular saat det = 0), sedangkan dot product u · v = |u||v|cos(theta) bernilai 0 tepat saat dua vektor saling tegak lurus.",
-                hint1 = "Tipe: Matriks & Vektor. Prinsip dasar: untuk determinan 2x2 ingat diagonal utama DIKURANGI diagonal samping (ad - bc); untuk tegak lurus ingat dot product = 0; untuk det(kA) matriks nxn, skala keluar menjadi k^n.",
-                hint2 = "Tulis komponen elemen matriks/vektor rapi sejajar baris demi baris agar perkalian silang atau penjumlahan komponen x, y, z tidak tertukar.",
-                hint3 = "Hati-hati tanda minus ganda pada ad - bc (mengurangi bilangan negatif berarti menambah!) dan cek dimensi matriks saat menarik skalar k keluar dari determinan.",
-                stepTitles = listOf("Tulis Aturan Matriks / Dot Product", "Hitung Perkalian Elemen per Elemen", "Cek Tanda Minus & Hasil Akhir"),
-                closingCheckNote = "Periksa ulang operasi pengurangan ad - bc dan pastikan tidak menjumlahkan ad + bc."
-            )
-            p.nodeId == "math_b8_logic" -> ArchetypeSpec(
-                intro = "Ini adalah soal Logika Formal & Berpikir Algoritmik (inti tes masuk CS Debrecen & TU Delft CST). Prinsip dasarnya: logika dinilai dari nilai kebenaran tabelnya. Implikasi P -> Q ekuivalen dengan kontraposisi ~Q -> ~P (bukan konvers Q -> P), De Morgan membalik DAN <-> ATAU, dan trace pseudocode harus dijalankan teliti iterasi demi iterasi.",
-                hint1 = "Tipe: Logika / Algoritma CST. Prinsip dasar: untuk ekuivalensi proposisi, fokus pada arah panah & pembalikan operator; untuk pseudocode/rekursi, buat tabel kecil (i, acc) atau unroll dari base case f(1).",
-                hint2 = "Tuliskan bentuk simbolik atau tabel iterasi kecil di Canvas (jangan hanya dibayangkan di kepala agar tidak meleset 1 langkah / off-by-one).",
-                hint3 = "Cek jebakan klasik: negasi '>' adalah '<=' (tanda sama dengan masuk), proper subset dikurangi 1, Pigeonhole ditambah +1 dari skenario terburuk, dan De Morgan wajib mengubah DAN menjadi ATAU.",
-                stepTitles = listOf("Identifikasi Aturan Logika / Base Case Algoritma", "Terapkan Transformasi / Trace Iterasi", "Cek Jebakan Batas (Off-by-One / Negasi)"),
-                closingCheckNote = "Verifikasi ulang arah implikasi, operator DAN/ATAU, atau nilai iterasi terakhir loop/rekursi."
+            p.nodeId == "math_b1_algebra" -> ArchetypeSpec(
+                intro = "Ini adalah soal Aljabar & Persamaan Dasar (Blok 1). Prinsip dasarnya: setiap operasi yang dilakukan di ruas kiri wajib dilakukan seimbang di ruas kanan; untuk SPLDV/SPLTV, eliminasi satu variabel dulu agar turun menjadi persamaan 1 variabel.",
+                hint1 = "Tipe: Aljabar & Persamaan. Prinsip dasar: kelompokkan suku bervariabel di satu ruas dan konstanta di ruas lainnya dengan membalik tanda (+/-) secara teliti.",
+                hint2 = "Tulis langkah isolasi variabel baris demi baris di Canvas (jika SPLDV, kalikan persamaan agar koefisien satu variabel sama lalu kurangkan/jumlahkan).",
+                hint3 = "Substitusikan kembali nilai x (dan y) yang didapat ke persamaan asli untuk memastikan ruas kiri tepat sama dengan ruas kanan.",
+                stepTitles = listOf("Identifikasi Variabel & Keseimbangan Ruas", "Isolasi / Eliminasi Variabel Bertahap", "Substitusi Balik untuk Validasi"),
+                closingCheckNote = "Cek ulang tanda minus saat pindah ruas dan pastikan pembagian koefisien tidak meleset."
             )
             else -> ArchetypeSpec(
                 intro = "Ini adalah soal Fisika & Sistem Kontrol (gaya MEXT / MIT 8.01). Prinsip dasarnya: selalu mulai dari hukum kekekalan atau hukum dasar (Newton, Usaha-Energi, Momentum, Ohm/Kirchhoff, Hukum I Termo, Doppler) dalam satuan SI murni, karena massa sering saling meniadakan jika rumus ditulis simbolik dulu!",

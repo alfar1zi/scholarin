@@ -148,8 +148,11 @@ object RecursiveLearnerEngine {
         val realAttempts = practiceAttempts
             .filter { it.difficulty != "DIAGNOSTIC" }
             .sortedBy { it.createdAtEpoch }
-        val realStemAttempts = realAttempts.filter { it.nodeId != "eng_academic_writing" }
-        val realWritingAttempts = realAttempts.filter { it.nodeId == "eng_academic_writing" }
+        val writingNodeIds = setOf("eng_academic_writing", "eng_writing_academic")
+        val realStemAttempts = realAttempts.filter {
+            it.nodeId !in writingNodeIds && !ResearchEngineeringProblemGenerator.isFrontierNode(it.nodeId)
+        }
+        val realWritingAttempts = realAttempts.filter { it.nodeId in writingNodeIds }
         val realOralRecs = oralRecordings
             .filter { it.filePath.isNotBlank() || !it.id.startsWith("diag_") }
             .sortedBy { it.createdAtEpoch }
@@ -161,7 +164,7 @@ object RecursiveLearnerEngine {
 
         realAttempts.forEach { att ->
             val domain = when {
-                att.nodeId == "eng_academic_writing" -> "Writing"
+                att.nodeId in writingNodeIds -> "Writing"
                 att.nodeId.startsWith("phys_") -> "Fisika"
                 else -> att.nodeId.removePrefix("math_")
             }
@@ -172,7 +175,7 @@ object RecursiveLearnerEngine {
                 events.add(ErrorEvent(att.errorTag, domain, att.createdAtEpoch))
                 historicalCounts[att.errorTag] = (historicalCounts[att.errorTag] ?: 0) + 1
             }
-            if (att.nodeId == "eng_academic_writing" && att.recognizedWorkflowNote.isNotBlank()) {
+            if (att.nodeId in writingNodeIds && att.recognizedWorkflowNote.isNotBlank()) {
                 Regex("WR_[A-Z_]+").findAll(att.recognizedWorkflowNote).map { it.value }.distinct().forEach { wrCode ->
                     if (wrCode != "WR_SOLID") {
                         events.add(ErrorEvent(wrCode, "Writing", att.createdAtEpoch))
@@ -241,9 +244,10 @@ object RecursiveLearnerEngine {
         )
 
         // 3. Learner Evolution Stage (Adaptive Scaffolding Tightness)
-        val qualifiedStemCount = plan.skillStates.count { (it.pillar == "MATH" || it.pillar == "PHYSICS") && it.isScholarshipQualified }
-        val passedMocks = mockExamSessions.count { it.scorePercent >= 65 }
-        val competitiveMocks = mockExamSessions.count { it.scorePercent >= 80 }
+        val scholarshipSkills = plan.skillStates.filter { !ResearchEngineeringProblemGenerator.isFrontierNode(it.nodeId) }
+        val qualifiedStemCount = scholarshipSkills.count { (it.pillar == "MATH" || it.pillar == "PHYSICS") && it.isScholarshipQualified }
+        val passedMocks = mockExamSessions.count { !PromotionExamEngine.isPromotionBlueprint(it.blueprintId) && it.scorePercent >= 65 }
+        val competitiveMocks = mockExamSessions.count { !PromotionExamEngine.isPromotionBlueprint(it.blueprintId) && it.scorePercent >= 80 }
         val (evoStage, evoLabel, scaffolding) = when {
             realStemAttempts.size < 6 && realWritingAttempts.isEmpty() && realOralRecs.isEmpty() -> Triple(
                 "ZERO_START",
@@ -255,7 +259,7 @@ object RecursiveLearnerEngine {
                 "Tahap 4 · Kompetitif Seleksi Beasiswa",
                 "Mode Ujian Nyata: 0 Hint, batas waktu ketat, wajib Oral Defense & Mock Campuran."
             )
-            passedMocks >= 1 || plan.skillStates.count { it.unlockedLevel >= 3 } >= 3 -> Triple(
+            passedMocks >= 1 || scholarshipSkills.count { it.unlockedLevel >= 3 } >= 3 -> Triple(
                 "UJI_TEKANAN",
                 "Tahap 3 · Uji Tekanan & Transfer Campuran",
                 "Scaffolding Dikurangi: Hint dibatasi (tidak dihitung naik level), dorong Mock Campuran & Speaking."
@@ -480,7 +484,10 @@ object RecursiveLearnerEngine {
 
         // Required STEM syllabus nodes for THIS specific scholarship
         val requiredNodes: List<String> = when (sch.id) {
-            "mext_kosen", "mext_senshu" -> listOf("math_b1_algebra", "math_b2_functions", "math_b3_trig", "math_b4_calculus", "math_b5_sequences", "math_b7_matrices_vectors", "phys_mext_core")
+            "mext_kosen", "mext_senshu" -> buildList {
+                addAll(listOf("math_b1_algebra", "math_b2_functions", "math_b3_trig", "math_b4_calculus", "math_b5_sequences", "math_b7_matrices_vectors", "phys_mext_core"))
+                if ("jp_mext_n5_n4" in skillById) add("jp_mext_n5_n4")
+            }
             "tu_delft_cse", "eth_zurich_cs", "mit_eecs", "icl_eee_ai", "kaist_regular" -> listOf("math_b1_algebra", "math_b2_functions", "math_b4_calculus", "math_b6_combinatorics", "math_b7_matrices_vectors", "math_b8_logic", "phys_mext_core")
             "gks_embassy", "gks_uic_ajou" -> listOf("math_b1_algebra", "math_b2_functions", "math_b4_calculus", "math_b7_matrices_vectors", "phys_mext_core")
             else -> listOf("math_b1_algebra", "math_b2_functions", "math_b3_trig", "math_b4_calculus", "math_b5_sequences", "math_b6_combinatorics", "math_b7_matrices_vectors", "math_b8_logic")
@@ -492,9 +499,13 @@ object RecursiveLearnerEngine {
 
         val matchingMocks = mockExamSessions.filter { it.blueprintId == blueprint.id || it.scholarshipId == sch.id }
         val bestMock = matchingMocks.maxByOrNull { it.scorePercent }
-        val latestWrBand = realWritingAttempts.lastOrNull()?.let { att ->
-            Regex("Band\\s*(\\d+(?:\\.\\d+)?)").find(att.coachingTip)?.groupValues?.get(1)?.toDoubleOrNull()
-        }
+        // Parse achieved Writing Band from recognizedWorkflowNote ("Band ~6.5"), never from target advice ("naik ke Band 7.")
+        val latestWrBand = realWritingAttempts
+            .asReversed()
+            .firstNotNullOfOrNull { att ->
+                Regex("Band\\s*~?\\s*(\\d+(?:\\.\\d+)?)").find(att.recognizedWorkflowNote)?.groupValues?.get(1)?.toDoubleOrNull()
+                    ?: Regex("Estimasi\\s+Band\\s*~?\\s*(\\d+(?:\\.\\d+)?)").find(att.coachingTip)?.groupValues?.get(1)?.toDoubleOrNull()
+            }
         val latestSpkBand = realOralRecs.lastOrNull()?.estimatedBand?.toDoubleOrNull()
         val substantiveOralCount = realOralRecs.count { it.durationSeconds >= 15 && it.overallScore >= 60 }
 

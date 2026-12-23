@@ -151,9 +151,10 @@ class ScholarshipFeedUpdater(
         var addedOrUpdated = 0
         var rejected = 0
         val existingIds = existing.map { it.id }.toSet()
+        val existingById = existing.associateBy { it.id }
         val upserts = mutableListOf<ScholarshipEntity>()
 
-        // 1. Optional remote JSON scholarship feed (strictly filtered to S1 + Perception & Autonomy, converted to WIB)
+        // 1. Optional remote JSON scholarship feed (strictly filtered to S1 + Perception & Autonomy, preserving user PDFs & checked stages)
         if (feedUrl.isNotBlank()) {
             runCatching {
                 val req = Request.Builder().url(feedUrl.trim()).build()
@@ -163,7 +164,16 @@ class ScholarshipFeedUpdater(
                         val parsed = json.decodeFromString<RemoteFeedResponse>(body)
                         for (item in parsed.scholarships) {
                             if (isRelevantForTarget(item)) {
-                                upserts.add(seedToWibEntity(item))
+                                val fresh = seedToWibEntity(item)
+                                val prev = existingById[fresh.id]
+                                upserts.add(
+                                    if (prev != null) {
+                                        fresh.copy(
+                                            localGuidelinePath = prev.localGuidelinePath ?: fresh.localGuidelinePath,
+                                            stagesJson = prev.stagesJson.ifBlank { fresh.stagesJson }
+                                        )
+                                    } else fresh
+                                )
                                 addedOrUpdated++
                             } else {
                                 rejected++

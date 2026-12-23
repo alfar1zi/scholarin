@@ -177,8 +177,8 @@ object AnswerEvaluator {
             }
 
             val parsedRaw = parseMathNumber(raw)
-            // Interpret "50%" as 0.5 when the expected answer is a probability/ratio in (0, 1]
-            val parsed = if (parsedRaw != null && raw.trim().endsWith("%") && expected in 0.0..1.0 && parsedRaw > 1.0) {
+            // Interpret "50%", "1%", "0.5%" as probability/ratio when expected is in [0, 1]
+            val parsed = if (parsedRaw != null && raw.trim().endsWith("%") && expected in 0.0..1.0 && parsedRaw > 0.0 && abs(parsedRaw - expected) > 0.005) {
                 parsedRaw / 100.0
             } else {
                 parsedRaw
@@ -193,7 +193,12 @@ object AnswerEvaluator {
                 )
             }
 
-            val tol = maxOf(0.02, abs(expected) * 0.01)
+            val tol = when {
+                abs(expected) < 1e-9 -> 1e-4
+                expected in 0.95..1.0 -> 0.0025
+                abs(expected) < 0.5 -> maxOf(0.004, abs(expected) * 0.02)
+                else -> maxOf(0.015, abs(expected) * 0.01)
+            }
             if (abs(parsed - expected) <= tol) {
                 val ineffs = buildList {
                     if (confidence == LearnerConfidence.UNSURE) {
@@ -375,13 +380,15 @@ object AnswerEvaluator {
             // Strictly reject universal non-existence ("tidak ada x", "no x", "tidak terdapat x")
             val negatesExistence = Regex("\\b(tidak ada|tak ada|tidak terdapat|tak terdapat|no|none)\\s+x\\b").containsMatchIn(canonical)
             if (negatesExistence) return false
-            val hasExistential = Regex("(^|\\s)(ada|terdapat|beberapa|untuk suatu|suatu|tidak semua|not all|exists|exist|there exists|some|\u2203)\\b.*?\\bx\\b").containsMatchIn(canonical) ||
-                canonical.contains("exists x") || canonical.contains("ada x") || canonical.contains("terdapat x") || canonical.contains("untuk suatu x") || canonical.contains("tidak semua x")
+            // Special case: "tidak semua x, f(x) > 0" === ~(forall x, f(x) > 0) === exists x, f(x) <= 0 (TRUE),
+            // whereas "tidak semua x, f(x) <= 0" === exists x, f(x) > 0 (FALSE - logical opposite!)
+            val usesNotAll = Regex("\\b(tidak semua|not all)\\s+x\\b").containsMatchIn(canonical)
             val hasNegatedPredicate = canonical.contains("<= 0") ||
                 canonical.contains("<=0") ||
                 canonical.contains("0 >= f(x)") ||
                 canonical.contains("0>=f(x)") ||
                 canonical.contains("kurang dari atau sama dengan 0") ||
+                canonical.contains("kurang dari sama dengan 0") ||
                 canonical.contains("tidak lebih besar dari 0") ||
                 canonical.contains("tidak lebih dari 0") ||
                 canonical.contains("tidak positif") ||
@@ -390,15 +397,20 @@ object AnswerEvaluator {
                 canonical.contains("tidak > 0") ||
                 Regex("~\\s*\\(?f\\(x\\)\\s*>\\s*0\\)?").containsMatchIn(canonical) ||
                 canonical.contains("not f(x) > 0")
-            val assertsUnnegatedPositive = !hasNegatedPredicate && (canonical.contains("> 0") || canonical.contains(">0"))
-            return hasExistential && hasNegatedPredicate && !assertsUnnegatedPositive
+            val hasPositivePredicate = !hasNegatedPredicate && (canonical.contains("> 0") || canonical.contains(">0"))
+            if (usesNotAll) {
+                return hasPositivePredicate
+            }
+            val hasExistential = Regex("(^|\\s)(ada|terdapat|beberapa|untuk suatu|suatu|exists|exist|there exists|some|\u2203)\\b.*?\\bx\\b").containsMatchIn(canonical) ||
+                canonical.contains("exists x") || canonical.contains("ada x") || canonical.contains("terdapat x") || canonical.contains("untuk suatu x")
+            return hasExistential && hasNegatedPredicate && !hasPositivePredicate
         }
 
         // De Morgan's law semantic check: ~(P and Q) <=> ~P or ~Q (accepts 'v', 'atau', 'or', '||', '∨')
         val isDeMorgan = acceptedCanonical.any { it.contains("~p or ~q") || it.contains("~p atau ~q") }
         if (isDeMorgan) {
-            // Reject double-negation wrapper like ~(~p or ~q)
-            if (Regex("~\\s*\\([^)]*~p[^)]*~q[^)]*\\)").containsMatchIn(canonical)) return false
+            // Reject double-negation wrapper like ~(~p or ~q) or bukan (~p or ~q)
+            if (Regex("(?:~|\\bbukan\\b)\\s*\\([^)]*~p[^)]*~q[^)]*\\)").containsMatchIn(canonical)) return false
             val hasOr = Regex("\\b(atau|or|v)\\b|\\|\\||\\u2228").containsMatchIn(canonical)
             val hasAndOnly = Regex("\\b(dan|and)\\b|&&|\\u2227").containsMatchIn(canonical) && !hasOr
             if (hasAndOnly) return false
@@ -446,8 +458,10 @@ object AnswerEvaluator {
             .replace(">=", " >= ")
             .replace("\u2203", " exists ")
             .replace("\u2200", " forall ")
-            .replace(Regex("\\b(not|tidak)\\s+([pq])\\b"), "~$2")
-            .replace(Regex("\\b(implies|maka)\\b"), " -> ")
+            .replace(Regex("\\b(not|tidak|bukan)\\s*\\(\\s*([pq])\\s*\\)"), "~$2")
+            .replace(Regex("\\b(not|tidak|bukan)\\s+([pq])\\b"), "~$2")
+            .replace(Regex("\\b(implies|maka|then)\\b"), " -> ")
+            .replace(Regex(",\\s*->"), " ->")
             .replace(Regex("~\\s+([pq])\\b"), "~$1")
             .replace(Regex("\\s+"), " ")
             .trim()
@@ -484,9 +498,16 @@ object AnswerEvaluator {
         // Reject negated prose answers like "bukan 7", "tidak 5", "not 7"
         if (Regex("^(?:bukan|tidak|not|never)\\b").containsMatchIn(rawLower)) return null
 
+        // Reject multi-root lists like "2, 5" or "x = 2, x = 5" from silently turning into "2.5" or "5"
+        if (Regex("\\d\\s*,\\s+[+-]?\\d").containsMatchIn(input.trim()) ||
+            Regex("=.*=\\s*").containsMatchIn(input.trim())) {
+            return null
+        }
+
         var s = input.trim()
-            // Strip comma thousands separators like "1,000" or "12,500" before converting decimal commas ("1,5" -> "1.5")
-            .replace(Regex("(?<=\\d),(?=\\d{3}(?:\\D|$))"), "")
+            // Strip comma thousands separators ONLY for non-zero leading integers like "1,000" or "12,500"
+            // Never corrupt Indonesian 3-digit decimals like "0,999" or "0,125"
+            .replace(Regex("(?<=\\b[1-9]\\d{0,2}),(?=\\d{3}(?:,\\d{3})*(?:\\D|$))"), "")
             .replace(",", ".")
             .replace("\u2212", "-")
             .replace("\u2013", "-")
@@ -495,13 +516,21 @@ object AnswerEvaluator {
             .replace("\u00F7", "/")
             .replace("\u221A", "sqrt")
             .replace("\u03C0", "pi")
+            // Support scientific notation typed with 'x': "2.5 x 10^-3" -> "2.5*10^-3"
+            .replace(Regex("(?<=\\d)\\s*[xX]\\s*(?=10\\^)"), "*")
 
         if (s.contains("=")) {
+            val lhs = s.substringBeforeLast("=").trim()
+            // Only accept simple assignment labels like "x = 7", "det(A) = -2", "v_max = 10",
+            // NOT full arithmetic equations like "2x + 3 = 7"
+            if (Regex("[+\\-*/^]").containsMatchIn(lhs) && !lhs.contains("(")) {
+                return null
+            }
             s = s.substringAfterLast("=").trim()
         }
-        // Strip trailing physical unit tokens ONLY when preceded by a digit, ')', or whitespace
+        // Strip trailing physical & engineering unit tokens ONLY when preceded by a digit, ')', or whitespace
         s = s.replace(
-            Regex("(?i)(?<=\\d|\\)|\\s)(m/s\\^?2|m/s|km/jam|km/h|m\\^2|m2|ohm|\u03A9|joule|newton|watt|volt|ampere|derajat|deg|rad|hz|kg|cm|mm|m|j|n|w|v|a|s|\u00B0|%)\\s*$"),
+            Regex("(?i)(?<=\\d|\\)|\\s)(m/s\\^?2|m/s|km/jam|km/h|ksteps/s|m\\^2|m2|n\\*m|n\\.m|ohm|\u03A9|joule|newton|watt|volt|ampere|derajat|deg|rad|meter|detik|piksel|pixel|px|bytes?|bits?|warps?|fps|atm|db|khz|mhz|ghz|hz|kg|mg|cm|mm|nm|ms|us|\u03BCs|uj|\u03BCj|kb|mb|gb|m|j|n|w|v|a|s|\u00B0|%|x)\\s*$"),
             ""
         ).trim()
         if (s.isBlank()) return null
@@ -578,8 +607,9 @@ object AnswerEvaluator {
         }
         s = s.replace(Regex("\\b(negative|minus)\\s+"), "-")
             .replace(Regex("\\bplus\\b"), "+")
-            .replace(Regex("\\b(times|multiplied by)\\b"), "*")
-            .replace(Regex("\\b(divided by|over)\\b"), "/")
+            .replace(Regex("\\s*\\b(times|multiplied by)\\b\\s*"), "*")
+            .replace(Regex("\\s*\\b(divided by|over)\\b\\s*"), "/")
+            .replace(Regex("\\s+\\bpoint\\s+(\\d+)"), ".$1")
             .replace(Regex("\\bpoint\\s+(\\d+)"), ".$1")
             .replace(Regex("(-?\\d+(?:\\.\\d+)?)\\s+halves\\b"), "($1/2)")
             .replace(Regex("\\ba\\s+half\\b|\\bone\\s+half\\b|\\b1\\s+half\\b"), "(1/2)")

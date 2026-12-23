@@ -505,7 +505,8 @@ fun MasteryScreen(
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Text(
-                                    text = "Audit Kualifikasi Beasiswa: ${bkt.qualificationLabel}",
+                                    text = if (node.trackType == "EVERGREEN_MASTERY") "Audit Kualifikasi Riset & Engineering: ${bkt.qualificationLabel}"
+                                    else "Audit Kualifikasi Beasiswa: ${bkt.qualificationLabel}",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = if (bkt.isScholarshipQualified) LockInColors.Good else LockInColors.AccentHi,
                                     fontWeight = FontWeight.Bold

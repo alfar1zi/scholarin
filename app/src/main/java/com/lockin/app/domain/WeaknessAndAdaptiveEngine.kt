@@ -44,35 +44,42 @@ object WeaknessAndAdaptiveEngine {
     fun analyze(
         oralRecordings: List<OralDrillRecordingEntity>,
         practiceAttempts: List<PracticeAttemptEntity>,
-        masteryNodes: List<MasteryNodeEntity>
+        masteryNodes: List<MasteryNodeEntity>,
+        mockExamSessions: List<com.lockin.app.data.local.MockExamSessionEntity>? = null
     ): WeaknessReport {
         val writingIds = setOf("eng_academic_writing", "eng_writing_academic")
         val sortedOralAll = oralRecordings.sortedByDescending { it.createdAtEpoch }
         // Exclude synthetic diagnostic self-rating seeds (empty filePath) from real acoustic DSP averages
         val sortedOral = sortedOralAll.filter { it.filePath.isNotBlank() || !it.id.startsWith("diag_") }
         val sortedAttempts = practiceAttempts.sortedByDescending { it.createdAtEpoch }
-        val realStemAttempts = sortedAttempts.filter { it.nodeId !in writingIds && it.difficulty != "DIAGNOSTIC" }
-        val stemAttempts = if (realStemAttempts.isNotEmpty()) realStemAttempts else sortedAttempts.filter { it.nodeId !in writingIds }
+        val realStemAttempts = sortedAttempts.filter {
+            it.nodeId !in writingIds &&
+                !ResearchEngineeringProblemGenerator.isFrontierNode(it.nodeId) &&
+                it.difficulty != "DIAGNOSTIC"
+        }
+        val stemAttempts = if (realStemAttempts.isNotEmpty()) realStemAttempts else sortedAttempts.filter {
+            it.nodeId !in writingIds && !ResearchEngineeringProblemGenerator.isFrontierNode(it.nodeId)
+        }
         val writingAttempts = sortedAttempts.filter { it.nodeId in writingIds && it.scratchpadStrokes > 0 }
 
         val oralScores = evaluateOralDimensions(sortedOral)
         val writtenScores = evaluateWrittenDimensions(stemAttempts, writingAttempts)
 
-        // Respect sequential curriculum prerequisites so weakestNodeId NEVER points to a locked Blok 2..8
+        // Respect sequential curriculum prerequisites AND Promotion Exam gates so weakestNodeId NEVER points to a locked Blok 2..8
         val plan = AdaptiveLearningEngine.computePlan(
             nowEpoch = System.currentTimeMillis(),
             masteryNodes = masteryNodes,
             practiceAttempts = practiceAttempts,
-            oralRecordings = oralRecordings
+            oralRecordings = oralRecordings,
+            mockExamSessions = mockExamSessions
         )
         val unlockedStemIds = plan.skillStates
             .filter { it.prerequisitesMet && it.pillar in setOf("MATH", "PHYSICS") }
             .map { it.nodeId }
             .toSet()
 
-        val realAttemptsByNode = realStemAttempts.groupBy { it.nodeId }
         val allExamNodes = masteryNodes.filter { it.trackType == "SCHOLARSHIP" && it.pillar in setOf("MATH", "PHYSICS") }
-        val examNodes = allExamNodes.filter { it.id in unlockedStemIds || realAttemptsByNode[it.id]?.isNotEmpty() == true }.ifEmpty { allExamNodes }
+        val examNodes = allExamNodes.filter { it.id in unlockedStemIds }.ifEmpty { allExamNodes }
         val attemptsByNode = stemAttempts.groupBy { it.nodeId }
 
         val rankedWeakNode = examNodes.minByOrNull { node ->

@@ -47,13 +47,15 @@ class ScholarshipCountdownWidgetProvider : AppWidgetProvider() {
             val nodes = runCatching { deps.db.masteryDao().getAllOnce() }.getOrDefault(emptyList())
             val attempts = runCatching { deps.db.practiceAttemptDao().getAllOnce() }.getOrDefault(emptyList())
             val oral = runCatching { deps.db.oralRecordingDao().getAllOnce() }.getOrDefault(emptyList())
+            val mocks = runCatching { deps.db.mockExamDao().getAllOnce() }.getOrDefault(emptyList())
 
             val plan = AdaptiveLearningEngine.computePlan(
                 nowEpoch = now,
                 masteryNodes = nodes,
                 practiceAttempts = attempts,
                 oralRecordings = oral,
-                mextEnabled = settings.mextTrackEnabled
+                mextEnabled = settings.mextTrackEnabled,
+                mockExamSessions = mocks
             )
             val data = WidgetDataAggregator.buildScholarshipCountdown(
                 nowEpoch = now,
