@@ -36,8 +36,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -166,7 +166,7 @@ fun ScholarshipsScreen(
     var activeTab by rememberSaveable { mutableIntStateOf(0) }
     var showFeedDialog by remember { mutableStateOf(false) }
     var showAddAchievementDialog by remember { mutableStateOf(false) }
-    val schTabReq by vm.scholarshipTabRequest.collectAsState()
+    val schTabReq by vm.scholarshipTabRequest.collectAsStateWithLifecycle()
 
     LaunchedEffect(schTabReq) {
         val t = schTabReq ?: return@LaunchedEffect
@@ -357,7 +357,15 @@ private fun ScholarshipCalendarView(state: MainUiState) {
                 list.add(ScholarshipCalendarEvent(d, "Tutup: ${s.name}", "DEADLINE", WibTimeConverter.convertWindowToWib(s.deadlineApprox)))
             }
         }
-        list.add(ScholarshipCalendarEvent(LocalDate.of(2027, 3, 29), "IELTS 5.5 Kedaluwarsa", "EXPIRY", "Batas berlaku sertifikat IELTS"))
+        val ieltsDoc = state.documents.firstOrNull { it.id == "doc_ielts" || it.title.contains("IELTS", ignoreCase = true) }
+        val ieltsVal = state.dynamicProfile.verifiedIelts
+        val ieltsBand = if (ieltsVal > 0.0) String.format(Locale.US, "%.1f", ieltsVal) else "5.5"
+        val ieltsExpiry = if (ieltsDoc != null && ieltsDoc.dueDateEpoch > 0L) {
+            WibTimeConverter.toWibDate(ieltsDoc.dueDateEpoch)
+        } else {
+            LocalDate.of(2027, 3, 29)
+        }
+        list.add(ScholarshipCalendarEvent(ieltsExpiry, "IELTS $ieltsBand Kedaluwarsa", "EXPIRY", "Batas berlaku sertifikat IELTS"))
         list.groupBy { it.date }
     }
 
@@ -556,7 +564,23 @@ private fun VaultAndAchievementsSection(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (isVerified) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(if (doc.status == "SUBMITTED") LockInColors.AccentBg else LockInColors.GoodBg)
+                                    .clickable { vm.toggleDocumentStatus(doc) }
+                                    .padding(horizontal = 9.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    text = if (doc.status == "SUBMITTED") "Terkirim ✓" else "Siap",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (doc.status == "SUBMITTED") LockInColors.AccentHi else LockInColors.Good,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
                         if (hasFile) {
                             Box(
                                 modifier = Modifier
@@ -766,13 +790,17 @@ private fun ScholarshipDetailView(
                         modifier = Modifier.weight(1f)
                     ) { Text("Baca PDF", color = LockInColors.Ink, fontWeight = FontWeight.SemiBold) }
                 } else if (scholarship.guidelinePdfUrl.isNotBlank()) {
+                    val isDirectPdf = scholarship.guidelinePdfUrl.lowercase().substringBefore("?").endsWith(".pdf")
                     LiquidGlassButton(
-                        onClick = { vm.downloadScholarshipGuideline(scholarship) },
+                        onClick = {
+                            if (isDirectPdf) vm.downloadScholarshipGuideline(scholarship)
+                            else openUrlInChrome(context, scholarship.guidelinePdfUrl)
+                        },
                         modifier = Modifier.weight(1f)
                     ) {
-                        PhosphorIcon(R.drawable.ic_download, tint = LockInColors.AccentHi, size = 15.dp)
+                        PhosphorIcon(if (isDirectPdf) R.drawable.ic_download else R.drawable.ic_external, tint = LockInColors.AccentHi, size = 15.dp)
                         Spacer(Modifier.width(4.dp))
-                        Text("Unduh PDF", color = LockInColors.Ink, fontWeight = FontWeight.SemiBold)
+                        Text(if (isDirectPdf) "Unduh PDF" else "Panduan Web", color = LockInColors.Ink, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -813,7 +841,20 @@ private fun ScholarshipDetailView(
                         Text(doc.title, style = MaterialTheme.typography.titleMedium, color = LockInColors.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(noteText, style = MaterialTheme.typography.labelMedium, color = if (isVerified) LockInColors.Good else LockInColors.Urgent)
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (isVerified) {
+                            LiquidGlassButton(
+                                onClick = { vm.toggleDocumentStatus(doc) },
+                                compact = true,
+                                tint = if (doc.status == "SUBMITTED") LockInColors.AccentHi else LockInColors.Good
+                            ) {
+                                Text(
+                                    text = if (doc.status == "SUBMITTED") "Terkirim" else "Tandai Kirim",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (doc.status == "SUBMITTED") LockInColors.AccentHi else LockInColors.Good
+                                )
+                            }
+                        }
                         if (hasFile) {
                             LiquidGlassButton(onClick = {
                                 val p = doc.localFileUri!!

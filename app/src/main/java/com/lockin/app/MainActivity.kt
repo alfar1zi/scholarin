@@ -40,13 +40,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lockin.app.domain.AcademicWritingEvaluator
+import com.lockin.app.ui.components.PocketSprintDialog
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
@@ -83,6 +86,8 @@ private data class WidgetDeepLink(
     val problemSeed: Long? = null,
     val problemLevel: Int? = null,
     val openCanvas: Boolean = false,
+    val openPocketSprint: Boolean = false,
+    val quickSprintMinutes: Int = 0,
     val nonce: Long = System.nanoTime()
 )
 
@@ -136,13 +141,17 @@ class MainActivity : ComponentActivity() {
             incoming.getIntExtra(WidgetIntentExtras.EXTRA_PROBLEM_LEVEL, 1).coerceIn(1, 4)
         } else null
         val openCanvas = incoming.getBooleanExtra(WidgetIntentExtras.EXTRA_OPEN_CANVAS, false)
+        val openPocket = incoming.getBooleanExtra(WidgetIntentExtras.EXTRA_OPEN_POCKET_SPRINT, false)
+        val quickSprintMin = incoming.getIntExtra(WidgetIntentExtras.EXTRA_START_QUICK_SPRINT_MIN, 0)
         pendingWidgetLink.value = WidgetDeepLink(
             tab = tab,
             focusSubTab = subTab,
             nodeId = nodeId,
             problemSeed = problemSeed,
             problemLevel = problemLevel,
-            openCanvas = openCanvas
+            openCanvas = openCanvas,
+            openPocketSprint = openPocket,
+            quickSprintMinutes = quickSprintMin
         )
         incoming.removeExtra(WidgetIntentExtras.EXTRA_TAB)
         incoming.removeExtra(WidgetIntentExtras.EXTRA_FOCUS_SUBTAB)
@@ -150,6 +159,8 @@ class MainActivity : ComponentActivity() {
         incoming.removeExtra(WidgetIntentExtras.EXTRA_PROBLEM_SEED)
         incoming.removeExtra(WidgetIntentExtras.EXTRA_PROBLEM_LEVEL)
         incoming.removeExtra(WidgetIntentExtras.EXTRA_OPEN_CANVAS)
+        incoming.removeExtra(WidgetIntentExtras.EXTRA_OPEN_POCKET_SPRINT)
+        incoming.removeExtra(WidgetIntentExtras.EXTRA_START_QUICK_SPRINT_MIN)
     }
 }
 
@@ -161,13 +172,14 @@ private fun LockInRoot(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val state by vm.uiState.collectAsState()
-    val scratchpadReq by vm.scratchpadRequest.collectAsState()
-    val aiCoachState by vm.aiCoachState.collectAsState()
-    val showDiagnostic by vm.showDiagnostic.collectAsState()
-    val widgetLink by widgetDeepLinkFlow.collectAsState()
+    val state by vm.uiState.collectAsStateWithLifecycle()
+    val scratchpadReq by vm.scratchpadRequest.collectAsStateWithLifecycle()
+    val aiCoachState by vm.aiCoachState.collectAsStateWithLifecycle()
+    val showDiagnostic by vm.showDiagnostic.collectAsStateWithLifecycle()
+    val widgetLink by widgetDeepLinkFlow.collectAsStateWithLifecycle()
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var openBlockerDirectly by rememberSaveable { mutableIntStateOf(0) }
+    var showPocketSprint by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val tabStateHolder = rememberSaveableStateHolder()
 
@@ -177,6 +189,22 @@ private fun LockInRoot(
         vm.closeDiagnostic()
         openBlockerDirectly = 0
         selectedTab = link.tab
+        if (link.openPocketSprint) {
+            showPocketSprint = true
+        }
+        if (link.quickSprintMinutes > 0) {
+            val topNode = state.adaptivePlan.topFocusNode
+            vm.startFocusSession(
+                title = "Sprint Kilat ${link.quickSprintMinutes}m (+Dompet Sosmed)",
+                category = topNode?.pillar ?: "MATH",
+                linkedId = topNode?.nodeId ?: "math_b1_algebra",
+                mode = "DEEP_WORK",
+                minutes = link.quickSprintMinutes,
+                blockApps = true
+            )
+            vm.requestFocusNavigation(FocusNavigationRequest(subTab = 0))
+            selectedTab = 1
+        }
         if (link.tab == 1 && link.focusSubTab != null) {
             vm.requestFocusNavigation(
                 FocusNavigationRequest(
@@ -307,7 +335,8 @@ private fun LockInRoot(
                             vm = vm,
                             onNavigateToFocus = { selectedTab = 1 },
                             onNavigateToBlocker = { openBlockerDirectly = 1 },
-                            onNavigateToScholarships = { selectedTab = 3 }
+                            onNavigateToScholarships = { selectedTab = 3 },
+                            onOpenPocketSprint = { showPocketSprint = true }
                         )
                         1 -> FocusScreen(state = state, vm = vm)
                         2 -> MasteryScreen(state = state, vm = vm, onNavigateToFocus = { selectedTab = 1 })
@@ -371,6 +400,7 @@ private fun LockInRoot(
                 problemKey = req.problemKey,
                 expectedAnswer = req.expectedAnswer,
                 solutionSteps = req.solutionSteps,
+                typedUserAnswer = req.typedUserAnswer,
                 aiCoachState = aiCoachState,
                 hasAiKey = state.settings.geminiApiKey.isNotBlank(),
                 onRequestAiAudit = { res ->
@@ -378,13 +408,35 @@ private fun LockInRoot(
                         problemPrompt = req.prompt,
                         expectedAnswer = req.expectedAnswer,
                         solutionSteps = req.solutionSteps,
-                        userAnswer = res.candidateAnswer.orEmpty(),
+                        userAnswer = req.typedUserAnswer?.takeIf { it.isNotBlank() } ?: res.candidateAnswer.orEmpty(),
                         ocrText = res.recognizedText,
                         pngBytes = res.renderedPngBytes
                     )
                 },
                 onDismiss = { vm.closeScratchpad() },
                 onAnalysisComplete = req.onComplete
+            )
+        }
+
+        if (showPocketSprint) {
+            val topStem = state.adaptivePlan.skillStates.firstOrNull {
+                it.prerequisitesMet && it.pillar in setOf("MATH", "PHYSICS")
+            }
+            PocketSprintDialog(
+                targetNodeId = topStem?.nodeId ?: "math_b1_algebra",
+                targetLevel = (topStem?.recommendedLevel ?: 1).coerceIn(1, 4),
+                symbolMode = state.settings.mathSymbolMode,
+                bankSnapshot = state.studyBank,
+                onEarnPocketReward = { modeLabel, nid, note ->
+                    vm.earnPocketSprintReward(modeLabel, nid, note)
+                },
+                onSubmitWritingChunk = { chunk, promptId, draft ->
+                    val prompt = AcademicWritingEvaluator.promptsForTrack("IELTS_TASK2")
+                        .firstOrNull { it.id == promptId }
+                        ?: AcademicWritingEvaluator.promptsForTrack("IELTS_TASK2").first()
+                    vm.submitWritingChunk(prompt, chunk, draft, 45)
+                },
+                onDismiss = { showPocketSprint = false }
             )
         }
 

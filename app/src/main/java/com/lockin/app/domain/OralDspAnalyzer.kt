@@ -90,11 +90,12 @@ object OralDspAnalyzer {
         val minQuietFrames = (frameCount * 0.08).toInt().coerceAtLeast(6)
         val noiseFloorDb = if (veryQuiet.size >= minQuietFrames) {
             veryQuiet[(veryQuiet.size * 0.25).toInt().coerceIn(0, veryQuiet.size - 1)]
-        } else if (p10Db > -28.0) {
-            // Continuous speech with no silent gap in the clip: do not mistake speech energy for room noise
-            (p10Db - 14.0).coerceIn(-56.0, -34.0)
+        } else if (p10Db > -44.0) {
+            // Continuous speech (including quiet steady speech -32..-42 dB) with no silent gap:
+            // never mistake the user's own quiet voice for room noise floor
+            (p10Db - 12.0).coerceIn(-62.0, -34.0)
         } else {
-            p10Db.coerceIn(-62.0, -30.0)
+            p10Db.coerceIn(-62.0, -34.0)
         }
         val peakRmsDb = sortedDb[(frameCount * 0.98).toInt().coerceIn(0, frameCount - 1)]
         val avgRmsDb = frameDb.average()
@@ -215,7 +216,7 @@ object OralDspAnalyzer {
         validIdx.forEachIndexed { i, fIdx ->
             smoothPitchArr[fIdx] = smoothedPitches[i]
         }
-        val smoothDbForFiller = DoubleArray(frameCount) { f ->
+        val smoothDb = DoubleArray(frameCount) { f ->
             val a = frameDb[(f - 1).coerceAtLeast(0)]
             val b = frameDb[f]
             val c = frameDb[(f + 1).coerceAtMost(frameCount - 1)]
@@ -230,7 +231,7 @@ object OralDspAnalyzer {
         var runMaxDb = -99.0
         for (f in firstVoicedIdx..lastVoicedIdx) {
             val p = smoothPitchArr[f]
-            val d = smoothDbForFiller[f]
+            val d = smoothDb[f]
             if (p > 0.0) {
                 if (runFrames == 0) {
                     runPitchSum = p
@@ -261,15 +262,18 @@ object OralDspAnalyzer {
         }
         if (runFrames * frameMs >= 520.0) fillerStretches++
 
-        // Detect micro-stumbles ("terbata-bata"): short speech fragments (120..550ms) interrupted by 450..2200ms stalls
+        // Detect micro-stumbles ("terbata-bata"): short speech fragments (120..550ms) IMMEDIATELY followed by 450..2200ms stalls
         var stumbleCount = 0
         var curVoiceMs = 0.0
         var curGapMs = 0.0
         var hadShortFragment = false
         for (f in firstVoicedIdx..lastVoicedIdx) {
             if (isVoiced[f]) {
-                if (curGapMs in 450.0..2200.0 && hadShortFragment) {
-                    stumbleCount++
+                if (curGapMs > 0.0) {
+                    if (curGapMs in 450.0..2200.0 && hadShortFragment) {
+                        stumbleCount++
+                    }
+                    // Always reset after any gap ends (normal inter-word gap <450ms or deliberative pause >2200ms)
                     hadShortFragment = false
                 }
                 curGapMs = 0.0
@@ -285,17 +289,15 @@ object OralDspAnalyzer {
             }
         }
 
-        // Smoothed 3-frame energy envelope for syllable-nucleus peaks (min 120ms = ~5 frames separation)
-        val smoothDb = DoubleArray(frameCount) { f ->
-            val a = frameDb[(f - 1).coerceAtLeast(0)]
-            val b = frameDb[f]
-            val c = frameDb[(f + 1).coerceAtMost(frameCount - 1)]
-            (a + 2.0 * b + c) / 4.0
-        }
+        // Reuse smoothed 3-frame energy envelope for syllable-nucleus peaks (min 120ms separation)
+        // Adaptive peak gate respects quiet harmonic speech so low-volume mics never collapse to 0.6 sps
         var syllablePeaks = 0
         var lastPeakFrame = -10
         val minPeakGapFrames = (120.0 / frameMs).toInt().coerceAtLeast(3)
-        val sylGateDb = (adaptiveThreshDb + 2.5).coerceAtMost(-20.0)
+        val sylGateDb = minOf(
+            (adaptiveThreshDb + 2.0).coerceAtMost(-20.0),
+            (peakRmsDb - 11.0).coerceAtLeast(-46.0)
+        )
         for (f in (firstVoicedIdx + 1) until lastVoicedIdx) {
             if (isVoiced[f] &&
                 (f - lastPeakFrame) >= minPeakGapFrames &&

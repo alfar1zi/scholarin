@@ -139,6 +139,7 @@ fun ScratchpadCanvasDialog(
     problemKey: String = problemPrompt,
     expectedAnswer: String? = null,
     solutionSteps: List<String> = emptyList(),
+    typedUserAnswer: String? = null,
     aiCoachState: AiCoachUiState = AiCoachUiState(),
     hasAiKey: Boolean = false,
     onRequestAiAudit: ((ScratchpadAnalysisResult) -> Unit)? = null,
@@ -325,7 +326,7 @@ fun ScratchpadCanvasDialog(
                                     val snapshotStrokes = strokes.toList()
                                     val curErases = erasesCount
                                     scope.launch {
-                                        val result = analyzeInkWorkflow(snapshotStrokes, curErases, expectedAnswer, solutionSteps)
+                                        val result = analyzeInkWorkflow(snapshotStrokes, curErases, expectedAnswer, solutionSteps, typedUserAnswer)
                                         analysisResult = result
                                         onAnalysisComplete(result)
                                         analyzing = false
@@ -348,7 +349,7 @@ fun ScratchpadCanvasDialog(
                                 val snapshotStrokes = strokes.toList()
                                 val curErases = erasesCount
                                 scope.launch {
-                                    val result = analyzeInkWorkflow(snapshotStrokes, curErases, expectedAnswer, solutionSteps)
+                                    val result = analyzeInkWorkflow(snapshotStrokes, curErases, expectedAnswer, solutionSteps, typedUserAnswer)
                                     analysisResult = result
                                     onAnalysisComplete(result)
                                     analyzing = false
@@ -624,13 +625,32 @@ private fun CanvasToolChip(label: String, active: Boolean = false, onClick: () -
     }
 }
 
+private fun pointToSegmentDistSq(px: Float, py: Float, ax: Float, ay: Float, bx: Float, by: Float): Float {
+    val abx = bx - ax
+    val aby = by - ay
+    val lenSq = abx * abx + aby * aby
+    if (lenSq <= 1e-4f) {
+        val dx = px - ax
+        val dy = py - ay
+        return dx * dx + dy * dy
+    }
+    val t = (((px - ax) * abx + (py - ay) * aby) / lenSq).coerceIn(0f, 1f)
+    val cx = ax + t * abx
+    val cy = ay + t * aby
+    val dx = px - cx
+    val dy = py - cy
+    return dx * dx + dy * dy
+}
+
 private suspend fun analyzeInkWorkflow(
     strokes: List<InkStroke>,
     erasesCount: Int,
     expectedAnswer: String? = null,
-    solutionSteps: List<String> = emptyList()
+    solutionSteps: List<String> = emptyList(),
+    typedUserAnswer: String? = null
 ): ScratchpadAnalysisResult = withContext(Dispatchers.Default) {
-    // Filter out draw strokes that were mostly covered by a subsequent eraser stroke
+    val worldEraserRadius = 14f
+    val eraserRadiusSq = worldEraserRadius * worldEraserRadius
     val survivingDrawStrokes = mutableListOf<InkStroke>()
     for (idx in strokes.indices) {
         val st = strokes[idx]
@@ -639,13 +659,19 @@ private suspend fun analyzeInkWorkflow(
         if (laterErasers.isEmpty()) {
             survivingDrawStrokes.add(st)
         } else {
-            val eraserRadiusSq = 20f * 20f
             val erasedPts = st.points.count { pt ->
                 laterErasers.any { er ->
-                    er.points.any { ep ->
+                    if (er.points.size == 1) {
+                        val ep = er.points.first()
                         val dx = pt.x - ep.x
                         val dy = pt.y - ep.y
                         dx * dx + dy * dy <= eraserRadiusSq
+                    } else {
+                        (0 until er.points.lastIndex).any { segIdx ->
+                            val a = er.points[segIdx]
+                            val b = er.points[segIdx + 1]
+                            pointToSegmentDistSq(pt.x, pt.y, a.x, a.y, b.x, b.y) <= eraserRadiusSq
+                        }
                     }
                 }
             }
@@ -707,10 +733,11 @@ private suspend fun analyzeInkWorkflow(
         color = AndroidColor.BLACK
         style = AndroidPaint.Style.FILL
     }
+    val scaledEraserWidth = (28f * scale).coerceIn(strokeW * 2.5f, 96f)
     val eraserPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
         color = AndroidColor.WHITE
         style = AndroidPaint.Style.STROKE
-        strokeWidth = strokeW * 6.5f
+        strokeWidth = scaledEraserWidth
         strokeCap = AndroidPaint.Cap.ROUND
         strokeJoin = AndroidPaint.Join.ROUND
     }
@@ -726,7 +753,7 @@ private suspend fun analyzeInkWorkflow(
             val pt = st.points.first()
             val cx = (pt.x - minX) * scale + pad
             val cy = (pt.y - minY) * scale + pad
-            val r = if (st.isEraser) strokeW * 3.25f else (strokeW * 0.65f).coerceAtLeast(3.5f)
+            val r = if (st.isEraser) (scaledEraserWidth / 2f) else (strokeW * 0.65f).coerceAtLeast(3.5f)
             canvas.drawCircle(cx, cy, r, if (st.isEraser) eraserDotPaint else inkDotPaint)
             continue
         }
@@ -781,7 +808,12 @@ private suspend fun analyzeInkWorkflow(
     val normalizedLines = ScratchpadAnalyzer.normalizeMathOcr(rawOcrLines)
     val recognized = normalizedLines.joinToString(" | ")
     val telemetry = ScratchpadAnalyzer.analyzeGeometry(pointLists, erasesCount, normalizedLines)
-    val stepAudit = ScratchpadAnalyzer.auditDerivationLines(normalizedLines, expectedAnswer, solutionSteps)
+    val stepAudit = ScratchpadAnalyzer.auditDerivationLines(
+        lines = normalizedLines,
+        expectedAnswer = expectedAnswer,
+        solutionSteps = solutionSteps,
+        typedUserAnswer = typedUserAnswer
+    )
     val auditSummaryRich = buildString {
         if (stepAudit.firstErrorLine != null) append("Baris #${stepAudit.firstErrorLine}: ")
         append(stepAudit.summary)

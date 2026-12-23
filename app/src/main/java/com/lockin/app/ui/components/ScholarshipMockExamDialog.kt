@@ -3,6 +3,7 @@ package com.lockin.app.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -58,6 +59,7 @@ fun ScholarshipMockExamDialog(
     symbolMode: Boolean = true,
     onToggleSymbolMode: (Boolean) -> Unit = {},
     nodeTitleResolver: (String) -> String = { it },
+    onOpenExamScratchpad: ((prompt: String, key: String, typedAnswer: String, onCandidate: (String?) -> Unit) -> Unit)? = null,
     onDismiss: () -> Unit,
     onReportFinished: (MockExamForensicReport) -> Unit
 ) {
@@ -284,6 +286,42 @@ fun ScholarshipMockExamDialog(
                                         singleLine = true,
                                         modifier = Modifier.fillMaxWidth()
                                     )
+                                    // Quick Math Symbol Bar + Scratchpad access during timed exams (zero paper needed!)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (onOpenExamScratchpad != null) {
+                                            QuietChip(
+                                                label = "Coretan",
+                                                active = false,
+                                                onClick = {
+                                                    onOpenExamScratchpad(
+                                                        item.problem.question,
+                                                        "exam_${activeBlueprint.id}_${item.index}",
+                                                        answers[item.index].orEmpty()
+                                                    ) { candidate ->
+                                                        if (!candidate.isNullOrBlank()) {
+                                                            answers[item.index] = candidate
+                                                        }
+                                                    }
+                                                }
+                                            )
+                                        }
+                                        listOf("-", "/", "^", "sqrt(", "~", "->", "<=").forEach { sym ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(LockInColors.SurfaceAlt)
+                                                    .border(0.75.dp, LockInColors.Hairline, RoundedCornerShape(8.dp))
+                                                    .clickable { answers[item.index] = (answers[item.index].orEmpty()) + sym }
+                                                    .padding(horizontal = 9.dp, vertical = 5.dp)
+                                            ) {
+                                                Text(sym, style = MaterialTheme.typography.labelMedium, color = LockInColors.Ink, fontWeight = FontWeight.SemiBold)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             Row(

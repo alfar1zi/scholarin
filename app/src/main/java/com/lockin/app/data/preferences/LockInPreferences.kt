@@ -26,9 +26,29 @@ data class LockInSettings(
     val activeFocusMode: String = "DEEP_WORK",
     val activeFocusEndsAtEpoch: Long = 0L,
     val activeFocusBlockApps: Boolean = false,
+    val activeTimerStartedAtEpoch: Long = 0L,
+    val activeTimerTotalSeconds: Int = 0,
     val strictModeEnabled: Boolean = true,
     val blockDuringSchedule: Boolean = true,
     val enforceDailyQuota: Boolean = false,
+    val studyBankEnabled: Boolean = true,
+    val studyBankBalanceSeconds: Int = 0,
+    val studyBankEarnedTodaySeconds: Int = 0,
+    val studyBankSpentTodaySeconds: Int = 0,
+    val studyBankDateKey: String = "",
+    val studyBankDailyCapMinutes: Int = 25,
+    val studyBankMinutesPerReward: Int = 5,
+    val studyBankQuizRewardMinutes: Int = 2,
+    val mindfulPauseSeconds: Int = 8,
+    val blockYoutubeShorts: Boolean = true,
+    val blockBrowserSocials: Boolean = true,
+    val emergencyUnlockDateKey: String = "",
+    val emergencyUnlockCountToday: Int = 0,
+    val externalStudyDateKey: String = "",
+    val externalStudyCreditedMinutes: Int = 0,
+    val externalStudyTotalMinutes: Int = 0,
+    val externalStudySummaryText: String = "",
+    val lastUpdateCheckEpoch: Long = 0L,
     val mextTrackEnabled: Boolean = false,
     val weeklyGoalHours: Int = 20,
     val githubUsername: String = "",
@@ -68,9 +88,29 @@ class LockInPreferences(private val context: Context) {
         val ACTIVE_MODE = stringPreferencesKey("active_mode")
         val ACTIVE_ENDS_AT = longPreferencesKey("active_ends_at")
         val ACTIVE_BLOCK_APPS = booleanPreferencesKey("active_block_apps")
+        val ACTIVE_STARTED_AT = longPreferencesKey("active_started_at")
+        val ACTIVE_TOTAL_SECONDS = intPreferencesKey("active_total_seconds")
         val STRICT_MODE = booleanPreferencesKey("strict_mode")
         val BLOCK_SCHEDULE = booleanPreferencesKey("block_schedule")
         val ENFORCE_QUOTA = booleanPreferencesKey("enforce_quota")
+        val STUDY_BANK_ENABLED = booleanPreferencesKey("study_bank_enabled")
+        val STUDY_BANK_BALANCE_SEC = intPreferencesKey("study_bank_balance_sec")
+        val STUDY_BANK_EARNED_SEC = intPreferencesKey("study_bank_earned_sec")
+        val STUDY_BANK_SPENT_SEC = intPreferencesKey("study_bank_spent_sec")
+        val STUDY_BANK_DATE_KEY = stringPreferencesKey("study_bank_date_key")
+        val STUDY_BANK_DAILY_CAP_MIN = intPreferencesKey("study_bank_daily_cap_min")
+        val STUDY_BANK_MIN_PER_REWARD = intPreferencesKey("study_bank_min_per_reward")
+        val STUDY_BANK_QUIZ_REWARD_MIN = intPreferencesKey("study_bank_quiz_reward_min")
+        val MINDFUL_PAUSE_SEC = intPreferencesKey("mindful_pause_sec")
+        val BLOCK_YOUTUBE_SHORTS = booleanPreferencesKey("block_youtube_shorts")
+        val BLOCK_BROWSER_SOCIALS = booleanPreferencesKey("block_browser_socials")
+        val EMERGENCY_UNLOCK_DATE = stringPreferencesKey("emergency_unlock_date")
+        val EMERGENCY_UNLOCK_COUNT = intPreferencesKey("emergency_unlock_count")
+        val EXTERNAL_STUDY_DATE = stringPreferencesKey("external_study_date")
+        val EXTERNAL_STUDY_CREDITED_MIN = intPreferencesKey("external_study_credited_min")
+        val EXTERNAL_STUDY_TOTAL_MIN = intPreferencesKey("external_study_total_min")
+        val EXTERNAL_STUDY_SUMMARY = stringPreferencesKey("external_study_summary")
+        val LAST_UPDATE_CHECK_EPOCH = longPreferencesKey("last_update_check_epoch")
         val MEXT_ENABLED = booleanPreferencesKey("mext_enabled")
         val WEEKLY_GOAL_HOURS = intPreferencesKey("weekly_goal_hours")
         val GH_USER = stringPreferencesKey("gh_username")
@@ -110,9 +150,29 @@ class LockInPreferences(private val context: Context) {
             activeFocusMode = prefs[Keys.ACTIVE_MODE] ?: "DEEP_WORK",
             activeFocusEndsAtEpoch = prefs[Keys.ACTIVE_ENDS_AT] ?: 0L,
             activeFocusBlockApps = prefs[Keys.ACTIVE_BLOCK_APPS] ?: false,
+            activeTimerStartedAtEpoch = prefs[Keys.ACTIVE_STARTED_AT] ?: 0L,
+            activeTimerTotalSeconds = prefs[Keys.ACTIVE_TOTAL_SECONDS] ?: 0,
             strictModeEnabled = prefs[Keys.STRICT_MODE] ?: true,
             blockDuringSchedule = prefs[Keys.BLOCK_SCHEDULE] ?: true,
             enforceDailyQuota = prefs[Keys.ENFORCE_QUOTA] ?: false,
+            studyBankEnabled = prefs[Keys.STUDY_BANK_ENABLED] ?: true,
+            studyBankBalanceSeconds = prefs[Keys.STUDY_BANK_BALANCE_SEC] ?: 0,
+            studyBankEarnedTodaySeconds = prefs[Keys.STUDY_BANK_EARNED_SEC] ?: 0,
+            studyBankSpentTodaySeconds = prefs[Keys.STUDY_BANK_SPENT_SEC] ?: 0,
+            studyBankDateKey = prefs[Keys.STUDY_BANK_DATE_KEY] ?: "",
+            studyBankDailyCapMinutes = prefs[Keys.STUDY_BANK_DAILY_CAP_MIN] ?: 25,
+            studyBankMinutesPerReward = prefs[Keys.STUDY_BANK_MIN_PER_REWARD] ?: 5,
+            studyBankQuizRewardMinutes = prefs[Keys.STUDY_BANK_QUIZ_REWARD_MIN] ?: 2,
+            mindfulPauseSeconds = prefs[Keys.MINDFUL_PAUSE_SEC] ?: 8,
+            blockYoutubeShorts = prefs[Keys.BLOCK_YOUTUBE_SHORTS] ?: true,
+            blockBrowserSocials = prefs[Keys.BLOCK_BROWSER_SOCIALS] ?: true,
+            emergencyUnlockDateKey = prefs[Keys.EMERGENCY_UNLOCK_DATE] ?: "",
+            emergencyUnlockCountToday = prefs[Keys.EMERGENCY_UNLOCK_COUNT] ?: 0,
+            externalStudyDateKey = prefs[Keys.EXTERNAL_STUDY_DATE] ?: "",
+            externalStudyCreditedMinutes = prefs[Keys.EXTERNAL_STUDY_CREDITED_MIN] ?: 0,
+            externalStudyTotalMinutes = prefs[Keys.EXTERNAL_STUDY_TOTAL_MIN] ?: 0,
+            externalStudySummaryText = prefs[Keys.EXTERNAL_STUDY_SUMMARY] ?: "",
+            lastUpdateCheckEpoch = prefs[Keys.LAST_UPDATE_CHECK_EPOCH] ?: 0L,
             mextTrackEnabled = prefs[Keys.MEXT_ENABLED] ?: false,
             weeklyGoalHours = prefs[Keys.WEEKLY_GOAL_HOURS] ?: 20,
             githubUsername = prefs[Keys.GH_USER] ?: "",
@@ -156,7 +216,9 @@ class LockInPreferences(private val context: Context) {
         linkedId: String = "",
         mode: String = "DEEP_WORK",
         endsAtEpoch: Long = 0L,
-        blockApps: Boolean = false
+        blockApps: Boolean = false,
+        startedAtEpoch: Long = 0L,
+        totalSeconds: Int = 0
     ) {
         context.lockInDataStore.edit {
             it[Keys.FOCUS_TIMER_RUNNING] = running
@@ -166,8 +228,149 @@ class LockInPreferences(private val context: Context) {
             it[Keys.ACTIVE_MODE] = mode
             it[Keys.ACTIVE_ENDS_AT] = endsAtEpoch
             it[Keys.ACTIVE_BLOCK_APPS] = running && blockApps
+            it[Keys.ACTIVE_STARTED_AT] = if (running) startedAtEpoch else 0L
+            it[Keys.ACTIVE_TOTAL_SECONDS] = if (running) totalSeconds else 0
         }
     }
+
+    suspend fun setStudyBankConfig(
+        enabled: Boolean? = null,
+        dailyCapMinutes: Int? = null,
+        minutesPerReward: Int? = null,
+        quizRewardMinutes: Int? = null,
+        mindfulPauseSeconds: Int? = null,
+        blockYoutubeShorts: Boolean? = null,
+        blockBrowserSocials: Boolean? = null
+    ) {
+        context.lockInDataStore.edit {
+            if (enabled != null) it[Keys.STUDY_BANK_ENABLED] = enabled
+            if (dailyCapMinutes != null) it[Keys.STUDY_BANK_DAILY_CAP_MIN] = dailyCapMinutes.coerceIn(5, 120)
+            if (minutesPerReward != null) it[Keys.STUDY_BANK_MIN_PER_REWARD] = minutesPerReward.coerceIn(2, 15)
+            if (quizRewardMinutes != null) it[Keys.STUDY_BANK_QUIZ_REWARD_MIN] = quizRewardMinutes.coerceIn(1, 5)
+            if (mindfulPauseSeconds != null) it[Keys.MINDFUL_PAUSE_SEC] = mindfulPauseSeconds.coerceIn(0, 20)
+            if (blockYoutubeShorts != null) it[Keys.BLOCK_YOUTUBE_SHORTS] = blockYoutubeShorts
+            if (blockBrowserSocials != null) it[Keys.BLOCK_BROWSER_SOCIALS] = blockBrowserSocials
+        }
+    }
+
+    suspend fun creditStudyBankFromStudySeconds(
+        studySeconds: Int,
+        todayWibIso: String = com.lockin.app.domain.StudyBankEngine.todayWibKey()
+    ): Int {
+        var granted = 0
+        context.lockInDataStore.edit { prefs ->
+            val current = settingsFromPrefs(prefs)
+            val updated = com.lockin.app.domain.StudyBankEngine.earnFromStudySeconds(current, studySeconds, todayWibIso)
+            prefs[Keys.STUDY_BANK_DATE_KEY] = updated.dateKeyWib
+            prefs[Keys.STUDY_BANK_BALANCE_SEC] = updated.balanceSeconds
+            prefs[Keys.STUDY_BANK_EARNED_SEC] = updated.earnedTodaySeconds
+            prefs[Keys.STUDY_BANK_SPENT_SEC] = updated.spentTodaySeconds
+            granted = updated.actualDeltaSeconds
+        }
+        return granted
+    }
+
+    suspend fun creditStudyBankFromQuickQuiz(
+        todayWibIso: String = com.lockin.app.domain.StudyBankEngine.todayWibKey()
+    ): Int {
+        var granted = 0
+        context.lockInDataStore.edit { prefs ->
+            val current = settingsFromPrefs(prefs)
+            val updated = com.lockin.app.domain.StudyBankEngine.earnFromQuickQuiz(current, todayWibIso)
+            prefs[Keys.STUDY_BANK_DATE_KEY] = updated.dateKeyWib
+            prefs[Keys.STUDY_BANK_BALANCE_SEC] = updated.balanceSeconds
+            prefs[Keys.STUDY_BANK_EARNED_SEC] = updated.earnedTodaySeconds
+            prefs[Keys.STUDY_BANK_SPENT_SEC] = updated.spentTodaySeconds
+            granted = updated.actualDeltaSeconds
+        }
+        return granted
+    }
+
+    suspend fun spendStudyBankSeconds(
+        elapsedSeconds: Int,
+        todayWibIso: String = com.lockin.app.domain.StudyBankEngine.todayWibKey()
+    ): Int {
+        var remaining = 0
+        context.lockInDataStore.edit { prefs ->
+            val current = settingsFromPrefs(prefs)
+            val updated = com.lockin.app.domain.StudyBankEngine.spendSeconds(current, elapsedSeconds, todayWibIso)
+            prefs[Keys.STUDY_BANK_DATE_KEY] = updated.dateKeyWib
+            prefs[Keys.STUDY_BANK_BALANCE_SEC] = updated.balanceSeconds
+            prefs[Keys.STUDY_BANK_EARNED_SEC] = updated.earnedTodaySeconds
+            prefs[Keys.STUDY_BANK_SPENT_SEC] = updated.spentTodaySeconds
+            remaining = updated.balanceSeconds
+        }
+        return remaining
+    }
+
+    suspend fun recordEmergencyUnlock(
+        todayWibIso: String = com.lockin.app.domain.StudyBankEngine.todayWibKey()
+    ) {
+        context.lockInDataStore.edit { prefs ->
+            val prevDate = prefs[Keys.EMERGENCY_UNLOCK_DATE] ?: ""
+            val prevCount = if (prevDate == todayWibIso) (prefs[Keys.EMERGENCY_UNLOCK_COUNT] ?: 0) else 0
+            prefs[Keys.EMERGENCY_UNLOCK_DATE] = todayWibIso
+            prefs[Keys.EMERGENCY_UNLOCK_COUNT] = prevCount + 1
+        }
+    }
+
+    /**
+     * Syncs verified external study minutes (Gemini/ChatGPT/Claude/YouTube/Chrome/Anki) for today
+     * and credits any newly observed study minutes into the Study Bank automatically.
+     * Returns Pair(newlyCreditedStudyMinutes, grantedBankSeconds).
+     */
+    suspend fun syncExternalStudyUsage(
+        totalCreditedMinutes: Int,
+        summaryText: String,
+        todayWibIso: String = com.lockin.app.domain.StudyBankEngine.todayWibKey()
+    ): Pair<Int, Int> {
+        var deltaStudyMins = 0
+        var grantedBankSec = 0
+        context.lockInDataStore.edit { prefs ->
+            val prevDate = prefs[Keys.EXTERNAL_STUDY_DATE] ?: ""
+            val prevCredited = if (prevDate == todayWibIso) (prefs[Keys.EXTERNAL_STUDY_CREDITED_MIN] ?: 0) else 0
+            val clampedTotal = totalCreditedMinutes.coerceAtLeast(prevCredited)
+            deltaStudyMins = (clampedTotal - prevCredited).coerceAtLeast(0)
+            prefs[Keys.EXTERNAL_STUDY_DATE] = todayWibIso
+            prefs[Keys.EXTERNAL_STUDY_TOTAL_MIN] = clampedTotal
+            prefs[Keys.EXTERNAL_STUDY_CREDITED_MIN] = clampedTotal
+            prefs[Keys.EXTERNAL_STUDY_SUMMARY] = summaryText
+            if (deltaStudyMins > 0) {
+                val current = settingsFromPrefs(prefs)
+                val updated = com.lockin.app.domain.StudyBankEngine.earnFromStudySeconds(
+                    settings = current,
+                    studySeconds = deltaStudyMins * 60,
+                    todayWibIso = todayWibIso
+                )
+                prefs[Keys.STUDY_BANK_DATE_KEY] = updated.dateKeyWib
+                prefs[Keys.STUDY_BANK_BALANCE_SEC] = updated.balanceSeconds
+                prefs[Keys.STUDY_BANK_EARNED_SEC] = updated.earnedTodaySeconds
+                prefs[Keys.STUDY_BANK_SPENT_SEC] = updated.spentTodaySeconds
+                grantedBankSec = updated.actualDeltaSeconds
+            }
+        }
+        return deltaStudyMins to grantedBankSec
+    }
+
+    suspend fun setLastUpdateCheckEpoch(epoch: Long) {
+        context.lockInDataStore.edit { it[Keys.LAST_UPDATE_CHECK_EPOCH] = epoch }
+    }
+
+    private fun settingsFromPrefs(prefs: Preferences): LockInSettings = LockInSettings(
+        studyBankEnabled = prefs[Keys.STUDY_BANK_ENABLED] ?: true,
+        studyBankBalanceSeconds = prefs[Keys.STUDY_BANK_BALANCE_SEC] ?: 0,
+        studyBankEarnedTodaySeconds = prefs[Keys.STUDY_BANK_EARNED_SEC] ?: 0,
+        studyBankSpentTodaySeconds = prefs[Keys.STUDY_BANK_SPENT_SEC] ?: 0,
+        studyBankDateKey = prefs[Keys.STUDY_BANK_DATE_KEY] ?: "",
+        studyBankDailyCapMinutes = prefs[Keys.STUDY_BANK_DAILY_CAP_MIN] ?: 25,
+        studyBankMinutesPerReward = prefs[Keys.STUDY_BANK_MIN_PER_REWARD] ?: 5,
+        studyBankQuizRewardMinutes = prefs[Keys.STUDY_BANK_QUIZ_REWARD_MIN] ?: 2,
+        mindfulPauseSeconds = prefs[Keys.MINDFUL_PAUSE_SEC] ?: 8,
+        blockYoutubeShorts = prefs[Keys.BLOCK_YOUTUBE_SHORTS] ?: true,
+        blockBrowserSocials = prefs[Keys.BLOCK_BROWSER_SOCIALS] ?: true,
+        emergencyUnlockDateKey = prefs[Keys.EMERGENCY_UNLOCK_DATE] ?: "",
+        emergencyUnlockCountToday = prefs[Keys.EMERGENCY_UNLOCK_COUNT] ?: 0
+    )
 
     suspend fun setStrictMode(enabled: Boolean) {
         context.lockInDataStore.edit { it[Keys.STRICT_MODE] = enabled }
@@ -288,6 +491,13 @@ class LockInPreferences(private val context: Context) {
             it[Keys.STRICT_MODE] = snapshot.strictModeEnabled
             it[Keys.BLOCK_SCHEDULE] = snapshot.blockDuringSchedule
             it[Keys.ENFORCE_QUOTA] = snapshot.enforceDailyQuota
+            it[Keys.STUDY_BANK_ENABLED] = snapshot.studyBankEnabled
+            it[Keys.STUDY_BANK_DAILY_CAP_MIN] = snapshot.studyBankDailyCapMinutes.coerceIn(5, 120)
+            it[Keys.STUDY_BANK_MIN_PER_REWARD] = snapshot.studyBankMinutesPerReward.coerceIn(2, 15)
+            it[Keys.STUDY_BANK_QUIZ_REWARD_MIN] = snapshot.studyBankQuizRewardMinutes.coerceIn(1, 5)
+            it[Keys.MINDFUL_PAUSE_SEC] = snapshot.mindfulPauseSeconds.coerceIn(0, 20)
+            it[Keys.BLOCK_YOUTUBE_SHORTS] = snapshot.blockYoutubeShorts
+            it[Keys.BLOCK_BROWSER_SOCIALS] = snapshot.blockBrowserSocials
             it[Keys.MEXT_ENABLED] = snapshot.mextTrackEnabled
             it[Keys.WEEKLY_GOAL_HOURS] = snapshot.weeklyGoalHours
             if (snapshot.githubUsername.isNotBlank()) it[Keys.GH_USER] = snapshot.githubUsername

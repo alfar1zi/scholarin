@@ -876,38 +876,51 @@ object PatternLearningEngine {
         "sangat", "dalam", "pada", "juga", "atau", "sehingga", "menurut", "saya", "mereka", "ini", "itu"
     )
 
+    fun isChunkOrStageAttempt(attempt: PracticeAttemptEntity): Boolean =
+        attempt.difficulty == "PAT_STAGE" ||
+            attempt.difficulty.endsWith("_CHUNK") ||
+            attempt.id.startsWith("stchk_") ||
+            attempt.id.startsWith("wrchk_") ||
+            attempt.id.startsWith("spchk_")
+
     fun evaluateWritingChunk(
         prompt: WritingPrompt,
         chunk: PatternChunkBlueprint,
         draft: String
     ): PatternChunkEvaluation {
         val clean = draft.trim()
-        val lower = clean.lowercase()
+        val hasPlaceholder = Regex("\\[[^\\]]{2,45}\\]").containsMatchIn(clean)
+        val cleanWithoutPlaceholders = clean.replace(Regex("\\[[^\\]]{1,45}\\]"), " ")
+        val lower = cleanWithoutPlaceholders.lowercase()
         val words = Regex("[a-zA-Z0-9']+(?:\\.[0-9]+)?").findAll(lower).map { it.value }.toList()
         val wc = words.size
-        val sentences = AcademicWritingEvaluator.splitSentencesForExternal(clean)
+        val sentences = AcademicWritingEvaluator.splitSentencesForExternal(cleanWithoutPlaceholders)
         val indoHits = words.count { it in indonesianLeakWords }
         val englishLikely = wc > 0 && (indoHits.toDouble() / wc.coerceAtLeast(1)) < 0.15
 
         val checks = mutableListOf<PatternSlotCheck>()
 
-        // Common Guard 0: Language & minimum volume
+        // Common Guard 0: Language, placeholder cleanup, & minimum volume
         val minW = chunk.targetWordRange.first
         val maxW = chunk.targetWordRange.last
-        val volumeOk = wc >= minW && englishLikely
+        val volumeOk = wc >= minW && englishLikely && !hasPlaceholder
         checks += PatternSlotCheck(
             slotId = "volume_lang",
             label = "Bahasa Inggris & Panjang Ideal ($minW-$maxW kata)",
             passed = volumeOk,
             detail = when {
                 wc == 0 -> "Belum ada tulisan."
+                hasPlaceholder -> "Masih ada tanda kurung placeholder [...] dari stem kalimat yang belum diganti ide aslimu."
                 !englishLikely -> "Terdeteksi $indoHits kata Bahasa Indonesia. Wajib full Bahasa Inggris akademik."
                 wc < minW -> "Baru $wc kata (target minimal $minW kata untuk ${chunk.shortLabel})."
                 wc > maxW + 25 -> "$wc kata (agak terlalu panjang untuk 1 paragraf; target $minW-$maxW kata)."
                 else -> "$wc kata dalam Bahasa Inggris bersih (pas rentang target)."
             },
-            tip = if (!englishLikely) "Ganti kata Indonesia dengan stem Bahasa Inggris dari Kartu Pola di atas."
-            else "Tulis ${minW}-${maxW} kata (2-4 kalimat tajam) agar struktur paragraf padat."
+            tip = when {
+                hasPlaceholder -> "Ganti seluruh teks di dalam kurung [...] dengan argumen/data Bahasa Inggrismu sendiri."
+                !englishLikely -> "Ganti kata Indonesia dengan stem Bahasa Inggris dari Kartu Pola di atas."
+                else -> "Tulis ${minW}-${maxW} kata (2-4 kalimat tajam) agar struktur paragraf padat."
+            }
         )
 
         // Chunk-specific forensic slot checks
@@ -917,7 +930,8 @@ object PatternLearningEngine {
             .toSet()
         val draftContentWords = words.filter { it.length >= 4 && it !in commonFunctionWords }.toSet()
         val copiedWords = promptContentWords.intersect(draftContentWords)
-        val overlapRatio = if (promptContentWords.isEmpty()) 0.0 else copiedWords.size.toDouble() / promptContentWords.size
+        // Measure copied share against the DRAFT's content words so short verbatim copies from long prompts cannot cheat
+        val overlapRatio = if (draftContentWords.isEmpty()) 0.0 else copiedWords.size.toDouble() / draftContentWords.size
 
         val hasStance = Regex("\\b(i argue|i believe|i contend|i maintain|in my view|this essay argues|outweigh|agree|disagree|strongly support|essential)\\b").containsMatchIn(lower)
         val hasPersonalOpinion = Regex("\\b(i think|i believe|in my opinion|personally|i feel|we should)\\b").containsMatchIn(lower)
@@ -954,7 +968,10 @@ object PatternLearningEngine {
                     detail = if (hasStance) "Posisi penulis terdeteksi tegas." else "Belum ada penanda thesis jelas ('I argue that...', 'outweigh...').",
                     tip = "Tambahkan 1 kalimat posisi eksplisit: 'I argue that the advantages strongly outweigh the drawbacks because...'."
                 )
-                val hasRoadmap = sentences.size >= 2 && (lower.contains(" and ") || lower.contains("both") || lower.contains("primarily due to") || hasCausal)
+                val hasRoadmap = sentences.size >= 2 && (
+                    Regex("\\b(this essay will|primarily due to|for two (?:main )?reasons|driven by both|both .{3,45} and |two (?:key|main|primary)|firstly|secondly|because .{4,50} and )\\b").containsMatchIn(lower) ||
+                        (hasCausal && Regex("\\b(and|as well as|alongside)\\b").containsMatchIn(sentences.drop(1).joinToString(" ").lowercase()))
+                    )
                 checks += PatternSlotCheck(
                     slotId = "roadmap",
                     label = "Roadmap 2 Pilar Argumen",
@@ -1293,38 +1310,46 @@ object PatternLearningEngine {
 
         // Slot 3 & 4: Chunk-specific structural pattern checks
         val checkSpec: List<PatternSlotCheck> = when (chunk.chunkId) {
-            "sp_oral_c1_frame" -> listOf(
-                PatternSlotCheck(
-                    slotId = "oral_identify",
-                    label = "Identifikasi Tipe / Diketahui",
-                    passed = Regex("\\b(given|problem|equation|function|find|solve|calculate|matrix|integral|limit|radical|quadratic|first)\\b").containsMatchIn(lower),
-                    detail = if (Regex("\\b(given|problem|equation|find|solve|first)\\b").containsMatchIn(lower)) "Identifikasi awal soal jelas." else "Belum menyebut apa yang diketahui dan diminta soal.",
-                    tip = "Buka dengan: 'First, we are given [persamaan] and asked to find [target].'"
-                ),
-                PatternSlotCheck(
-                    slotId = "oral_constraint",
-                    label = "Kunci Syarat Domain / Satuan SI",
-                    passed = Regex("\\b(domain|constraint|condition|non-negative|positive|greater|unit|si|before|must be|check|quadrant|bound)\\b").containsMatchIn(lower),
-                    detail = if (Regex("\\b(domain|constraint|condition|unit|before|must be|bound)\\b").containsMatchIn(lower)) "Syarat batas/satuan dikunci sejak awal." else "Belum mengunci syarat batas/satuan sebelum menghitung.",
-                    tip = "Tambahkan: 'Before computing, I lock the constraint / SI unit: ...'."
+            "sp_oral_c1_frame" -> {
+                val idOk = Regex("\\b(given|problem|equation|function|find|solve|calculate|matrix|integral|limit|radical|quadratic|first)\\b").containsMatchIn(lower)
+                val constOk = Regex("\\b(domain|constraint|condition|non-negative|positive|greater|unit|si|before|must be|check|quadrant|bound)\\b").containsMatchIn(lower)
+                listOf(
+                    PatternSlotCheck(
+                        slotId = "oral_identify",
+                        label = "Identifikasi Tipe / Diketahui",
+                        passed = idOk,
+                        detail = if (idOk) "Identifikasi awal soal jelas." else "Belum menyebut apa yang diketahui dan diminta soal.",
+                        tip = "Buka dengan: 'First, we are given [persamaan] and asked to find [target].'"
+                    ),
+                    PatternSlotCheck(
+                        slotId = "oral_constraint",
+                        label = "Kunci Syarat Domain / Satuan SI",
+                        passed = constOk,
+                        detail = if (constOk) "Syarat batas/satuan dikunci sejak awal." else "Belum mengunci syarat batas/satuan sebelum menghitung.",
+                        tip = "Tambahkan: 'Before computing, I lock the constraint / SI unit: ...'."
+                    )
                 )
-            )
-            "sp_oral_c2_law" -> listOf(
-                PatternSlotCheck(
-                    slotId = "oral_law",
-                    label = "Nama Hukum / Metode Inti",
-                    passed = Regex("\\b(apply|use|using|theorem|law|formula|rule|method|square|factor|substitute|differentiate|integrate|conservation|vieta|kalman|bayes)\\w*\\b").containsMatchIn(lower),
-                    detail = if (Regex("\\b(apply|use|theorem|law|formula|rule|method)\\w*\\b").containsMatchIn(lower)) "Metode/hukum inti disebutkan eksplisit." else "Belum menyebut nama hukum/metode yang dipilih.",
-                    tip = "Ucapkan: 'I will apply [nama hukum/teorema]...'."
-                ),
-                PatternSlotCheck(
-                    slotId = "oral_why",
-                    label = "Alasan First-Principles ('Because / Since')",
-                    passed = Regex("\\b(because|since|so that|in order to|instead of|allows|avoid|inverse)\\b").containsMatchIn(lower),
-                    detail = if (Regex("\\b(because|since|so that|instead of|inverse)\\b").containsMatchIn(lower)) "Alasan pemilihan metode terjelaskan." else "Belum menjelaskan MENGAPA metode itu dipilih.",
-                    tip = "Sambungkan dengan 'because [alasan] instead of [cara panjang]'."
+            }
+            "sp_oral_c2_law" -> {
+                val lawOk = Regex("\\b(apply|use|using|theorem|law|formula|rule|method|square|factor|substitute|differentiate|integrate|conservation|vieta|kalman|bayes)\\w*\\b").containsMatchIn(lower)
+                val whyOk = Regex("\\b(because|since|so that|in order to|instead of|allows|avoid|inverse)\\b").containsMatchIn(lower)
+                listOf(
+                    PatternSlotCheck(
+                        slotId = "oral_law",
+                        label = "Nama Hukum / Metode Inti",
+                        passed = lawOk,
+                        detail = if (lawOk) "Metode/hukum inti disebutkan eksplisit." else "Belum menyebut nama hukum/metode yang dipilih.",
+                        tip = "Ucapkan: 'I will apply [nama hukum/teorema]...'."
+                    ),
+                    PatternSlotCheck(
+                        slotId = "oral_why",
+                        label = "Alasan First-Principles ('Because / Since')",
+                        passed = whyOk,
+                        detail = if (whyOk) "Alasan pemilihan metode terjelaskan." else "Belum menjelaskan MENGAPA metode itu dipilih.",
+                        tip = "Sambungkan dengan 'because [alasan] instead of [cara panjang]'."
+                    )
                 )
-            )
+            }
             "sp_oral_c3_steps" -> listOf(
                 PatternSlotCheck(
                     slotId = "oral_sequence",
@@ -1672,7 +1697,7 @@ object PatternLearningEngine {
                     whyTrapFails = "Salah tanda pada -2ab cos C atau menganggap sin(-x) = sin(x) akan merusak hasil."
                 )
             )
-            node == "phys_mext_core" || node == "mastery_mechanics_lagrangian" || node == "mastery_em_optics_asml" -> Pair(
+            node == "phys_mext_core" || node == "mastery_classical_lagrangian" || node == "mastery_em_optics_asml" -> Pair(
                 StemMicroCheckpoint(
                     stageNumber = 1,
                     chunkId = "stem_s1_pattern_trap",
@@ -1763,7 +1788,30 @@ object PatternLearningEngine {
                 )
             )
         }
-        return listOf(s1, s2)
+        return listOf(s1, s2).map { cp ->
+            permuteCheckpointOptions(cp, seedKey = "${problem.id}|${problem.nodeId}|${cp.stageNumber}")
+        }
+    }
+
+    /**
+     * Deterministically permutes multiple-choice options per problem & stage so the correct
+     * answer is evenly distributed across A, B, and C (never trivially always A).
+     */
+    private fun permuteCheckpointOptions(cp: StemMicroCheckpoint, seedKey: String): StemMicroCheckpoint {
+        if (cp.options.size < 2) return cp
+        val correctText = cp.options.getOrElse(cp.correctIndex) { cp.options.first() }
+        val rng = kotlin.random.Random(seedKey.hashCode())
+        val indexed = cp.options.indices.toMutableList()
+        // Fisher-Yates deterministic shuffle
+        for (i in indexed.lastIndex downTo 1) {
+            val j = rng.nextInt(i + 1)
+            val tmp = indexed[i]
+            indexed[i] = indexed[j]
+            indexed[j] = tmp
+        }
+        val shuffled = indexed.map { cp.options[it] }
+        val newCorrectIdx = shuffled.indexOf(correctText).coerceAtLeast(0)
+        return cp.copy(options = shuffled, correctIndex = newCorrectIdx)
     }
 
     // =========================================================================

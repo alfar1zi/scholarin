@@ -45,13 +45,16 @@ object WeaknessAndAdaptiveEngine {
         oralRecordings: List<OralDrillRecordingEntity>,
         practiceAttempts: List<PracticeAttemptEntity>,
         masteryNodes: List<MasteryNodeEntity>,
-        mockExamSessions: List<com.lockin.app.data.local.MockExamSessionEntity>? = null
+        mockExamSessions: List<com.lockin.app.data.local.MockExamSessionEntity>? = null,
+        precomputedPlan: AdaptiveLearningPlan? = null
     ): WeaknessReport {
         val writingIds = setOf("eng_academic_writing", "eng_writing_academic")
         val sortedOralAll = oralRecordings.sortedByDescending { it.createdAtEpoch }
         // Exclude synthetic diagnostic self-rating seeds (empty filePath) from real acoustic DSP averages
         val sortedOral = sortedOralAll.filter { it.filePath.isNotBlank() || !it.id.startsWith("diag_") }
-        val sortedAttempts = practiceAttempts.sortedByDescending { it.createdAtEpoch }
+        val sortedAttempts = practiceAttempts
+            .filter { !PatternLearningEngine.isChunkOrStageAttempt(it) }
+            .sortedByDescending { it.createdAtEpoch }
         val realStemAttempts = sortedAttempts.filter {
             it.nodeId !in writingIds &&
                 !ResearchEngineeringProblemGenerator.isFrontierNode(it.nodeId) &&
@@ -66,7 +69,7 @@ object WeaknessAndAdaptiveEngine {
         val writtenScores = evaluateWrittenDimensions(stemAttempts, writingAttempts)
 
         // Respect sequential curriculum prerequisites AND Promotion Exam gates so weakestNodeId NEVER points to a locked Blok 2..8
-        val plan = AdaptiveLearningEngine.computePlan(
+        val plan = precomputedPlan ?: AdaptiveLearningEngine.computePlan(
             nowEpoch = System.currentTimeMillis(),
             masteryNodes = masteryNodes,
             practiceAttempts = practiceAttempts,

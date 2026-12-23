@@ -31,8 +31,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -81,7 +81,8 @@ fun TodayScreen(
     vm: MainViewModel,
     onNavigateToFocus: () -> Unit,
     onNavigateToBlocker: () -> Unit,
-    onNavigateToScholarships: () -> Unit
+    onNavigateToScholarships: () -> Unit,
+    onOpenPocketSprint: () -> Unit = {}
 ) {
     val nowEpoch = System.currentTimeMillis()
     val wibNow = remember(nowEpoch / 60_000L) { ZonedDateTime.now(WibTimeConverter.WIB_ZONE) }
@@ -108,7 +109,7 @@ fun TodayScreen(
         (state.settings.blockDuringSchedule && activeScheduleNow != null) ||
         (state.timer.isRunning && state.timer.blockApps)
     val streak = vm.computeStreakDays(state.sessions)
-    val updateState by vm.appUpdateState.collectAsState()
+    val updateState by vm.appUpdateState.collectAsStateWithLifecycle()
 
     var selectedTimelineBlock by remember { mutableStateOf<StudyScheduleBlockEntity?>(null) }
     var showBktSheet by remember { mutableStateOf(false) }
@@ -330,6 +331,85 @@ fun TodayScreen(
                             color = LockInColors.OnAccent,
                             fontWeight = FontWeight.SemiBold
                         )
+                    }
+                }
+            }
+        }
+
+        // Zero-Friction Out-of-Home "Mode Saku 2 Menit" + Live Study Bank ("Dompet Sosmed") Card
+        item {
+            val bank = state.studyBank
+            val spentMin = bank.spentTodaySeconds / 60
+            BentoTile(accentGlow = LockInColors.Accent) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Lagi di Luar? Mode Saku 2 Menit", style = MaterialTheme.typography.titleMedium, color = LockInColors.Ink, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "Tanpa buku & laptop · 1 jempol · +${bank.quizRewardMinutes}m Dompet Sosmed",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = LockInColors.Muted
+                            )
+                        }
+                        StatusPill(
+                            text = "Saldo ${bank.formattedBalance}",
+                            fg = if (bank.balanceSeconds > 0) LockInColors.Good else LockInColors.AccentHi,
+                            bg = if (bank.balanceSeconds > 0) LockInColors.GoodBg else LockInColors.AccentBg
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        LiquidGlassPrimaryButton(
+                            onClick = onOpenPocketSprint,
+                            modifier = Modifier.weight(1f).height(42.dp)
+                        ) {
+                            Text("Mulai 1 Soal Kilat (+${bank.quizRewardMinutes}m)", color = LockInColors.OnAccent, fontWeight = FontWeight.SemiBold)
+                        }
+                        LiquidGlassButton(
+                            onClick = onNavigateToBlocker,
+                            compact = true
+                        ) {
+                            Text("${spentMin}/${bank.dailyCapMinutes}m", style = MaterialTheme.typography.labelMedium, color = LockInColors.Ink)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Verified External Study Tracker Card (Gemini / ChatGPT / Claude / YouTube / Chrome -> Active Recall Bridge)
+        if (state.externalStudy.totalCreditedMinutes > 0) {
+            item {
+                val ext = state.externalStudy
+                BentoTile(accentGlow = LockInColors.Good) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Belajar Eksternal Hari Ini", style = MaterialTheme.typography.titleMedium, color = LockInColors.Ink)
+                            StatusPill("+${ext.totalCreditedMinutes} mnt", fg = LockInColors.Good, bg = LockInColors.GoodBg)
+                        }
+                        Text(
+                            text = ext.summaryText.ifBlank { "Gemini / ChatGPT / Claude / YouTube / Chrome tercatat otomatis." },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = LockInColors.Muted
+                        )
+                        LiquidGlassButton(
+                            onClick = onOpenPocketSprint,
+                            compact = true,
+                            tint = LockInColors.AccentHi,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Ubah Jadi Active Recall: Uji 1 Soal Cepat ->", color = LockInColors.AccentHi, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }
@@ -636,6 +716,7 @@ fun TodayScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .navigationBarsPadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -702,6 +783,7 @@ fun TodayScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -794,6 +876,8 @@ fun TodayScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {

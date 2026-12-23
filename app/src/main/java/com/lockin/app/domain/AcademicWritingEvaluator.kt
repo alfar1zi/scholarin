@@ -459,19 +459,7 @@ object AcademicWritingEvaluator {
             val v = sentLengths.map { (it - avgSentLen) * (it - avgSentLen) }.average()
             sqrt(v)
         }
-        val strongSubordinators = setOf(
-            "although", "whereas", "while", "because", "unless", "whenever",
-            "even though", "provided that", "so that", "which", "whose"
-        )
-        val complexSentences = rawSentences.count { sent ->
-            val sLow = sent.lowercase()
-            val toks = Regex("[a-zA-Z']+").findAll(sLow).map { it.value }.toList()
-            val startsWithSub = strongSubordinators.any { sLow.startsWith("$it ") }
-            val hasSecondClause = sent.contains(",") || toks.size >= 14
-            val hasStrongSub = strongSubordinators.any { containsPhrase(sLow, it) } && (!startsWithSub || hasSecondClause)
-            val hasIfClause = containsPhrase(sLow, "if") && (sent.contains(",") || containsPhrase(sLow, "then") || toks.size >= 12)
-            toks.size >= 10 && (hasStrongSub || hasIfClause)
-        }
+        val complexSentences = rawSentences.count { isUnifiedComplexSentence(it) }
         val complexRatio = complexSentences.toDouble() / sentenceCount.toDouble()
         val runOnCount = sentLengths.count { it > 38 }
         val shortChoppyCount = sentLengths.count { it < 9 }
@@ -505,7 +493,7 @@ object AcademicWritingEvaluator {
         val informalHits = informalPatterns.filter { (pat, _) -> containsPhrase(lower, pat) }
         val hedgingHits = hedgingTerms.filter { containsPhrase(lower, it) }
         val overclaimHits = absoluteOverclaims.filter { containsPhrase(lower, it) }
-        val hasNumericOrConcreteExample = Regex("\\b\\d+(?:\\.\\d+)?(?:%|m|s|kg|hz|ms|km|cm|mm|db|v|w)\\b").containsMatchIn(lower) ||
+        val hasNumericOrConcreteExample = Regex("\\b\\d+(?:\\.\\d+)?(?:%|\\s*(?:m|s|kg|hz|ms|km|cm|mm|db|v|w)\\b)").containsMatchIn(lower) ||
             Regex("\\b(?!19\\d\\d\\b|20\\d\\d\\b)\\d+\\.\\d+\\b").containsMatchIn(lower) ||
             usedExample.isNotEmpty()
         val hasThesisOrSummary = thesisConclusionMarkers.any { containsPhrase(lower, it) }
@@ -925,6 +913,22 @@ object AcademicWritingEvaluator {
         }.take(6)
     }
 
+    private val unifiedStrongSubordinators = setOf(
+        "although", "whereas", "while", "because", "unless", "whenever",
+        "even though", "provided that", "so that", "which", "whose", "whereby", "since"
+    )
+
+    private fun isUnifiedComplexSentence(sent: String): Boolean {
+        val sLow = sent.lowercase().trim()
+        val toks = Regex("[a-zA-Z']+").findAll(sLow).map { it.value }.toList()
+        if (toks.size < 9) return false
+        val startsWithSub = unifiedStrongSubordinators.any { sLow.startsWith("$it ") }
+        val hasSecondClause = sent.contains(",") || toks.size >= 13
+        val hasStrongSub = unifiedStrongSubordinators.any { containsPhrase(sLow, it) } && (!startsWithSub || hasSecondClause)
+        val hasIfClause = containsPhrase(sLow, "if") && (sent.contains(",") || containsPhrase(sLow, "then") || toks.size >= 11)
+        return hasStrongSub || hasIfClause
+    }
+
     private fun dissectSentences(
         rawSentences: List<String>,
         prompt: WritingPrompt
@@ -934,7 +938,7 @@ object AcademicWritingEvaluator {
             val sl = sent.lowercase().trim()
             val words = Regex("[a-zA-Z0-9']+").findAll(sl).map { it.value }.toList()
             val wc = words.size
-            val hasSub = words.any { it in subordinateMarkers }
+            val hasSub = isUnifiedComplexSentence(sent)
             val hasCoord = coordRegex.containsMatchIn(sl)
             val hasSemi = sent.contains(";")
             val startsSub = sl.startsWith("because ") || sl.startsWith("although ") || sl.startsWith("whereas ") || sl.startsWith("while ")

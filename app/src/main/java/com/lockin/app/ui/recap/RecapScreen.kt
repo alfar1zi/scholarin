@@ -35,8 +35,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -102,8 +102,8 @@ fun RecapScreen(
     var manualEmail by remember(state.settings.googleEmail) { mutableStateOf(state.settings.googleEmail) }
     var apiKeyDraft by remember(state.settings.geminiApiKey) { mutableStateOf(state.settings.geminiApiKey) }
     val periodDays = if (periodIdx == 0) 7 else 30
-    val updateState by vm.appUpdateState.collectAsState()
-    val aiCoachState by vm.aiCoachState.collectAsState()
+    val updateState by vm.appUpdateState.collectAsStateWithLifecycle()
+    val aiCoachState by vm.aiCoachState.collectAsStateWithLifecycle()
 
     val accountPickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -142,7 +142,7 @@ fun RecapScreen(
     val blockedCount = state.blockedAttempts.count { it.timestampEpoch >= startWindow && !it.bypassed }
     val streakDays = vm.computeStreakDays(state.sessions)
 
-    val zone = ZoneId.systemDefault()
+    val zone = com.lockin.app.domain.WibTimeConverter.WIB_ZONE
     val today = LocalDate.now(zone)
     val chartBuckets = if (periodDays == 7) {
         (6 downTo 0).map { offset ->
@@ -369,6 +369,7 @@ fun RecapScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .navigationBarsPadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -506,6 +507,7 @@ fun RecapScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .navigationBarsPadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -634,6 +636,7 @@ fun RecapScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .navigationBarsPadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -706,6 +709,7 @@ fun RecapScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .navigationBarsPadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)

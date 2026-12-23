@@ -6,10 +6,12 @@ import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.os.PowerManager
 import android.os.Process
+import com.lockin.app.domain.ExternalStudySummary
+import com.lockin.app.domain.StudyBankEngine
 import com.lockin.app.domain.WibTimeConverter
 import java.time.LocalDate
-import java.time.ZonedDateTime
 
 data class InstalledAppInfo(
     val packageName: String,
@@ -17,7 +19,16 @@ data class InstalledAppInfo(
     val isLikelySocialOrGame: Boolean
 )
 
+data class UsageEventSample(
+    val packageName: String?,
+    val className: String?,
+    val eventType: Int,
+    val timeStamp: Long
+)
+
 object UsageStatsQuotaTracker {
+
+    private const val MAX_UNCLOSED_SPAN_MS = 3L * 60L * 60L * 1000L // 3h safety ceiling against dropped pause events
 
     fun hasUsageStatsPermission(context: Context): Boolean {
         val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
@@ -38,48 +49,125 @@ object UsageStatsQuotaTracker {
             .toInstant()
             .toEpochMilli()
         val end = System.currentTimeMillis().coerceAtLeast(start + 1L)
+        val lookbackStart = (start - 4L * 60L * 60L * 1000L).coerceAtLeast(0L)
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val screenCurrentlyInteractive = runCatching { pm?.isInteractive ?: true }.getOrDefault(true)
 
-        // Exact multi-activity foreground aggregation (prevents ActivityA.STOPPED from erasing ActivityB.RESUMED)
-        // and recovers sessions spanning across 00:00 WIB midnight
-        val events = runCatching { usm.queryEvents(start, end) }.getOrNull() ?: return emptyMap()
-        val activeActivities = mutableMapOf<String, MutableSet<String>>()
-        val pkgSessionStart = mutableMapOf<String, Long>()
-        val seenPkg = mutableSetOf<String>()
-        val totalMs = mutableMapOf<String, Long>()
+        val events = runCatching { usm.queryEvents(lookbackStart, end) }.getOrNull() ?: return emptyMap()
+        val samples = ArrayList<UsageEventSample>(256)
         val ev = UsageEvents.Event()
         while (events.hasNextEvent()) {
             events.getNextEvent(ev)
-            val pkg = ev.packageName ?: continue
-            val cls = ev.className ?: "_default"
+            samples.add(
+                UsageEventSample(
+                    packageName = ev.packageName,
+                    className = ev.className,
+                    eventType = ev.eventType,
+                    timeStamp = ev.timeStamp
+                )
+            )
+        }
+        return aggregateForegroundMinutes(
+            events = samples,
+            windowStartMs = start,
+            windowEndMs = end,
+            screenCurrentlyInteractive = screenCurrentlyInteractive
+        )
+    }
+
+    fun getTodayExternalStudySummary(context: Context): ExternalStudySummary {
+        val usage = getTodayUsageMinutesByPackage(context)
+        return StudyBankEngine.computeExternalStudySummary(usage)
+    }
+
+    /**
+     * Pure, deterministic UsageEvents aggregator:
+     * - Closes all active sessions immediately on SCREEN_NON_INTERACTIVE, KEYGUARD_SHOWN, and DEVICE_SHUTDOWN
+     *   so locked/screen-off hours NEVER inflate app usage.
+     * - Uses lookback events before windowStartMs and clamps intervals to [windowStartMs, windowEndMs]
+     *   so sessions crossing 00:00 WIB are counted accurately without 0-minute undercount.
+     * - Caps stale unclosed sessions if the OS dropped a PAUSED/STOPPED callback.
+     */
+    internal fun aggregateForegroundMinutes(
+        events: List<UsageEventSample>,
+        windowStartMs: Long,
+        windowEndMs: Long,
+        screenCurrentlyInteractive: Boolean = true
+    ): Map<String, Int> {
+        if (windowEndMs <= windowStartMs) return emptyMap()
+        val activeActivities = mutableMapOf<String, MutableSet<String>>()
+        val pkgSessionStart = mutableMapOf<String, Long>()
+        val totalMs = mutableMapOf<String, Long>()
+        var screenOff = false
+
+        fun addClamped(pkg: String, rawStart: Long, rawEnd: Long) {
+            val s = rawStart.coerceAtLeast(windowStartMs)
+            val e = rawEnd.coerceAtMost(windowEndMs)
+            if (e > s) {
+                val span = (e - s).coerceAtMost(MAX_UNCLOSED_SPAN_MS)
+                totalMs[pkg] = (totalMs[pkg] ?: 0L) + span
+            }
+        }
+
+        fun closeAllOpenSessions(atEpochMs: Long) {
+            pkgSessionStart.forEach { (p, s) -> addClamped(p, s, atEpochMs) }
+            pkgSessionStart.clear()
+            activeActivities.clear()
+        }
+
+        for (ev in events) {
             when (ev.eventType) {
+                UsageEvents.Event.SCREEN_NON_INTERACTIVE,
+                UsageEvents.Event.KEYGUARD_SHOWN,
+                UsageEvents.Event.DEVICE_SHUTDOWN -> {
+                    closeAllOpenSessions(ev.timeStamp)
+                    screenOff = true
+                }
+                UsageEvents.Event.SCREEN_INTERACTIVE,
+                UsageEvents.Event.KEYGUARD_HIDDEN -> {
+                    screenOff = false
+                }
                 UsageEvents.Event.ACTIVITY_RESUMED -> {
-                    seenPkg.add(pkg)
+                    val pkg = ev.packageName ?: continue
+                    val cls = ev.className ?: "_default"
+                    screenOff = false
+                    // Close any stale other package that dropped its PAUSED/STOPPED event > 20m ago
+                    val staleOther = pkgSessionStart.entries.filter { (otherPkg, startTs) ->
+                        otherPkg != pkg && (ev.timeStamp - startTs) > 20L * 60_000L
+                    }.map { it.key }
+                    staleOther.forEach { otherPkg ->
+                        val s = pkgSessionStart.remove(otherPkg)
+                        activeActivities.remove(otherPkg)
+                        if (s != null) addClamped(otherPkg, s, ev.timeStamp)
+                    }
                     val set = activeActivities.getOrPut(pkg) { mutableSetOf() }
                     if (set.isEmpty()) {
                         pkgSessionStart[pkg] = ev.timeStamp
                     }
                     set.add(cls)
                 }
-                UsageEvents.Event.ACTIVITY_PAUSED, UsageEvents.Event.ACTIVITY_STOPPED -> {
+                UsageEvents.Event.ACTIVITY_PAUSED,
+                UsageEvents.Event.ACTIVITY_STOPPED -> {
+                    val pkg = ev.packageName ?: continue
+                    val cls = ev.className ?: "_default"
                     val set = activeActivities[pkg]
                     if (set != null && set.remove(cls)) {
                         if (set.isEmpty()) {
                             val s = pkgSessionStart.remove(pkg)
-                            if (s != null && ev.timeStamp > s) {
-                                totalMs[pkg] = (totalMs[pkg] ?: 0L) + (ev.timeStamp - s)
-                            }
+                            if (s != null) addClamped(pkg, s, ev.timeStamp)
                         }
-                    } else if (pkg !in seenPkg && ev.timeStamp > start) {
-                        // Session was already open before midnight 00:00 WIB
-                        seenPkg.add(pkg)
-                        totalMs[pkg] = (totalMs[pkg] ?: 0L) + (ev.timeStamp - start)
+                    } else if (ev.eventType == UsageEvents.Event.ACTIVITY_STOPPED) {
+                        val s = pkgSessionStart.remove(pkg)
+                        activeActivities.remove(pkg)
+                        if (s != null) addClamped(pkg, s, ev.timeStamp)
                     }
                 }
             }
         }
-        pkgSessionStart.forEach { (pkg, s) ->
-            if (end > s) {
-                totalMs[pkg] = (totalMs[pkg] ?: 0L) + (end - s)
+
+        if (!screenOff && screenCurrentlyInteractive) {
+            pkgSessionStart.forEach { (pkg, s) ->
+                addClamped(pkg, s, windowEndMs)
             }
         }
 

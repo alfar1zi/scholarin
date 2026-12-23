@@ -261,7 +261,9 @@ object AdaptiveLearningEngine {
                     )
                 }
                 else -> {
-                    val atts = attemptsByNode[node.id].orEmpty().sortedBy { it.createdAtEpoch }
+                    val atts = attemptsByNode[node.id].orEmpty()
+                        .filter { !PatternLearningEngine.isChunkOrStageAttempt(it) }
+                        .sortedBy { it.createdAtEpoch }
                     val tr = tracePracticeNodeDetailed(nowEpoch, node, atts)
                     rawBktMap[node.id] = tr.pL
                     rawRetMap[node.id] = tr.retrievability
@@ -319,7 +321,9 @@ object AdaptiveLearningEngine {
 
             // Never display misleading non-zero mastery percentages on an unattempted or locked block
             // OR on a node where the learner only answered "No Clue / Belum Pernah" during diagnostic placement.
-            val nodeAtts = attemptsByNode[node.id].orEmpty().sortedBy { it.createdAtEpoch }
+            val nodeAtts = attemptsByNode[node.id].orEmpty()
+                .filter { !PatternLearningEngine.isChunkOrStageAttempt(it) }
+                .sortedBy { it.createdAtEpoch }
             val onlySkippedDiag = realCount == 0 && nodeAtts.isNotEmpty() && nodeAtts.all {
                 it.difficulty == "DIAGNOSTIC" && !it.isCorrect &&
                     it.errorTag in setOf("BELUM_PERNAH", "BELUM_TAHU", "KOSONG")
@@ -794,7 +798,9 @@ object AdaptiveLearningEngine {
         isStageProven: Boolean,
         bktTimeline: List<Int> = emptyList()
     ): LevelTraceSummary {
-        val realEssays = attemptsOldestFirst.filter { it.difficulty != "DIAGNOSTIC" }
+        val realEssays = attemptsOldestFirst.filter {
+            it.difficulty != "DIAGNOSTIC" && !PatternLearningEngine.isChunkOrStageAttempt(it)
+        }
         var unlocked = 1
         var passLv1 = 0
         var passLv2 = 0

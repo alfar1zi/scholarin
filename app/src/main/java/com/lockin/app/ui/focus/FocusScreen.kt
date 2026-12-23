@@ -46,14 +46,19 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lockin.app.domain.BlockSummaryRepository
+import com.lockin.app.domain.UserBlockNote
+import com.lockin.app.ui.components.BlockSummaryDialog
+import com.lockin.app.ui.components.QuietChip
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -130,11 +135,11 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
     var showTargetPickerSheet by remember { mutableStateOf(false) }
     var lockSocialsExtraSession by rememberSaveable { mutableStateOf(false) }
 
-    val focusNavReq by vm.focusNavRequest.collectAsState()
-    val oralMeter by vm.oralMeterFlow.collectAsState()
-    val lastPracticeEval by vm.lastPracticeEval.collectAsState()
-    val lastLevelUpEvent by vm.lastLevelUpEvent.collectAsState()
-    val aiCoachState by vm.aiCoachState.collectAsState()
+    val focusNavReq by vm.focusNavRequest.collectAsStateWithLifecycle()
+    val oralMeter by vm.oralMeterFlow.collectAsStateWithLifecycle()
+    val lastPracticeEval by vm.lastPracticeEval.collectAsStateWithLifecycle()
+    val lastLevelUpEvent by vm.lastLevelUpEvent.collectAsStateWithLifecycle()
+    val aiCoachState by vm.aiCoachState.collectAsStateWithLifecycle()
     val hasAiKey = state.settings.geminiApiKey.isNotBlank()
     val bktById = remember(state.adaptivePlan.skillStates) {
         state.adaptivePlan.skillStates.associateBy { it.nodeId }
@@ -171,8 +176,8 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
     var showAsrSheet by remember { mutableStateOf(false) }
     var showSpeakingAuditSheet by remember { mutableStateOf(false) }
     var inspectedRecording by remember { mutableStateOf<OralDrillRecordingEntity?>(null) }
-    val transcriptState by vm.speechTranscript.collectAsState()
-    val lastSpeakingAudit by vm.lastSpeakingAudit.collectAsState()
+    val transcriptState by vm.speechTranscript.collectAsStateWithLifecycle()
+    val lastSpeakingAudit by vm.lastSpeakingAudit.collectAsStateWithLifecycle()
     val isRecording = oralMeter.isRecording
     var playingId by remember { mutableStateOf<String?>(null) }
 
@@ -237,6 +242,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
     var showSolutionSheet by remember { mutableStateOf(false) }
     var showHintSheet by remember { mutableStateOf(false) }
     var showQuizTopicSheet by remember { mutableStateOf(false) }
+    var showQuickSummaryNodeId by remember { mutableStateOf<String?>(null) }
     var activeMockBlueprintId by remember { mutableStateOf<String?>(null) }
     var showWritingResetDialog by remember { mutableStateOf(false) }
     var quizConfidence by remember(currentQuiz.id) { mutableStateOf(LearnerConfidence.CONFIDENT) }
@@ -329,6 +335,8 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
     val trackPrompts = remember(writingTrackKey) { AcademicWritingEvaluator.promptsForTrack(writingTrackKey) }
     val activeWritingPrompt = trackPrompts[writingPromptIdx % trackPrompts.size]
     var writingDraft by rememberSaveable(activeWritingPrompt.id) { mutableStateOf("") }
+    // Keep per-chunk paragraph drafts isolated so switching P1<->P2 never leaks text & can auto-assemble into a full essay
+    val writingChunkDrafts = remember(activeWritingPrompt.id) { mutableStateMapOf<String, String>() }
     var writingStartedAtMs by remember(activeWritingPrompt.id) { mutableLongStateOf(System.currentTimeMillis()) }
     var showWritingGuideSheet by remember { mutableStateOf(false) }
     var showWritingAuditSheet by remember { mutableStateOf(false) }
@@ -662,6 +670,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                             if (it != oralMode) {
                                 vm.clearEnglishTranscript()
                                 lastSpeakingChunkEval = null
+                                selectedSpeakingChunkId = ""
                                 oralMode = it
                             }
                         }
@@ -709,7 +718,13 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                                     lastSpeakingChunkEval = null
                                 },
                                 onJumpWeakest = {
-                                    val weak = spChunks.minByOrNull { patternById[it.chunkId]?.masteryPercent ?: 0 }
+                                    // Match PatternLearningEngine.pickWeakest: prioritize actively STUCK chunks over unattempted 0%
+                                    val weak = spChunks.filter { patternById[it.chunkId]?.status == "STUCK" }
+                                        .minByOrNull { patternById[it.chunkId]?.masteryPercent ?: 0 }
+                                        ?: spChunks.filter { (patternById[it.chunkId]?.attempts ?: 0) > 0 && (patternById[it.chunkId]?.masteryPercent ?: 0) < 78 }
+                                            .minByOrNull { patternById[it.chunkId]?.masteryPercent ?: 0 }
+                                        ?: spChunks.firstOrNull { (patternById[it.chunkId]?.attempts ?: 0) == 0 }
+                                        ?: spChunks.minByOrNull { patternById[it.chunkId]?.masteryPercent ?: 0 }
                                     if (weak != null) {
                                         selectedSpeakingChunkId = weak.chunkId
                                         lastSpeakingChunkEval = null
@@ -766,6 +781,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                                             val nextSeen = seenIeltsIds + currentIeltsSpeaking.id
                                             seenIeltsIds = if (nextSeen.size >= 6) emptySet() else nextSeen
                                             currentIeltsSpeaking = PracticeAndPromptGenerator.nextIeltsSpeakingPrompt(seenIeltsIds)
+                                            selectedSpeakingChunkId = ""
                                         }
                                         else -> {
                                             val nextSeen = seenInterviewIds + currentInterview.id
@@ -864,15 +880,20 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                                             1 -> "IELTS_SPEAKING"
                                             else -> "INTERVIEW"
                                         }
-                                        lastSubmittedSpeakingTx = transcriptState.finalTranscript.trim()
+                                        val capturedTx = transcriptState.finalTranscript.trim()
+                                        lastSubmittedSpeakingTx = capturedTx
                                         vm.clearAiCoach()
                                         vm.stopAndSaveOralRecording(
                                             promptTitle = activeOralPromptText,
                                             promptType = type,
                                             notes = activeOralSubLabel,
-                                            transcript = transcriptState.finalTranscript,
+                                            transcript = capturedTx,
                                             expectedNumericAnswer = if (oralMode == 0) currentOralMath.expectedNumericAnswer else null,
-                                            solutionSteps = if (oralMode == 0) currentOralMath.solutionSteps else emptyList()
+                                            solutionSteps = if (oralMode == 0) currentOralMath.solutionSteps else emptyList(),
+                                            activeChunk = if (speakingChunkMode == 0) activeSpChunk else null,
+                                            onChunkEvaluated = { spChunkEv ->
+                                                lastSpeakingChunkEval = spChunkEv
+                                            }
                                         )
                                     }
                                 },
@@ -1166,7 +1187,10 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                             )
                         }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             QuietChip(
                                 label = if (lastCanvasResult != null) "Coretan ✓" else "Coretan",
                                 active = lastCanvasResult != null,
@@ -1175,9 +1199,16 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                                         prompt = currentQuiz.question,
                                         problemKey = currentQuiz.id,
                                         expectedAnswer = currentQuiz.expectedNumericAnswer?.toString() ?: currentQuiz.acceptedTextAnswers.firstOrNull(),
-                                        solutionSteps = currentQuiz.solutionSteps
+                                        solutionSteps = currentQuiz.solutionSteps,
+                                        typedUserAnswer = quizAnswerInput.takeIf { it.isNotBlank() }
                                     ) { res -> lastCanvasResult = res }
                                 }
+                            )
+                            QuietChip(
+                                label = "Rangkuman",
+                                active = false,
+                                hasDisclosure = true,
+                                onClick = { showQuickSummaryNodeId = currentQuiz.nodeId }
                             )
                             if (currentQuiz.hints.isNotEmpty()) {
                                 QuietChip(
@@ -1369,6 +1400,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                                 writingTrackIdx = it
                                 writingStartedAtMs = System.currentTimeMillis()
                                 lastWritingChunkEval = null
+                                selectedWritingChunkId = ""
                                 vm.clearAiCoach()
                             }
                         }
@@ -1395,15 +1427,28 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                 }
                 val wrChunks = remember(writingTrackKey) { PatternLearningEngine.writingChunksForTrack(writingTrackKey) }
                 val activeWrChunk = wrChunks.firstOrNull { it.chunkId == selectedWritingChunkId } ?: wrChunks.first()
+                val activeEditorText = if (writingChunkMode == 0) {
+                    writingChunkDrafts[activeWrChunk.chunkId].orEmpty()
+                } else {
+                    writingDraft
+                }
                 val isZero = writingAttempts.isEmpty()
                 val goalWords = if (writingChunkMode == 0) activeWrChunk.targetWordRange.first
                 else if (isZero) activeWritingPrompt.starterWords else activeWritingPrompt.targetWords
-                val liveWords = remember(writingDraft) {
-                    Regex("[a-zA-Z0-9']+(?:\\.[0-9]+)?").findAll(writingDraft.trim()).count()
+                val liveWords = remember(activeEditorText) {
+                    Regex("[a-zA-Z0-9']+(?:\\.[0-9]+)?").findAll(activeEditorText.trim()).count()
                 }
+                val draftedChunksCount = wrChunks.count { !writingChunkDrafts[it.chunkId].isNullOrBlank() }
 
                 BentoTile {
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        if (state.patternProfile.headlineInsight.isNotBlank()) {
+                            Text(
+                                text = state.patternProfile.headlineInsight,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = LockInColors.AccentHi
+                            )
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1434,7 +1479,12 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                                     lastWritingChunkEval = null
                                 },
                                 onJumpWeakest = {
-                                    val weak = wrChunks.minByOrNull { patternById[it.chunkId]?.masteryPercent ?: 0 }
+                                    val weak = wrChunks.filter { patternById[it.chunkId]?.status == "STUCK" }
+                                        .minByOrNull { patternById[it.chunkId]?.masteryPercent ?: 0 }
+                                        ?: wrChunks.filter { (patternById[it.chunkId]?.attempts ?: 0) > 0 && (patternById[it.chunkId]?.masteryPercent ?: 0) < 78 }
+                                            .minByOrNull { patternById[it.chunkId]?.masteryPercent ?: 0 }
+                                        ?: wrChunks.firstOrNull { (patternById[it.chunkId]?.attempts ?: 0) == 0 }
+                                        ?: wrChunks.minByOrNull { patternById[it.chunkId]?.masteryPercent ?: 0 }
                                     if (weak != null) {
                                         selectedWritingChunkId = weak.chunkId
                                         lastWritingChunkEval = null
@@ -1444,10 +1494,32 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                             PatternRecipeCard(
                                 chunk = activeWrChunk,
                                 masteryState = patternById[activeWrChunk.chunkId],
+                                defaultExpanded = false,
                                 onInsertStem = { stem ->
-                                    writingDraft = if (writingDraft.isBlank()) stem else "${writingDraft.trimEnd()} $stem"
+                                    val cleanStem = stem.replace(Regex("\\[[^\\]]+\\]"), "___")
+                                    val prev = writingChunkDrafts[activeWrChunk.chunkId].orEmpty()
+                                    writingChunkDrafts[activeWrChunk.chunkId] = if (prev.isBlank()) cleanStem else "${prev.trimEnd()} $cleanStem"
                                 }
                             )
+                            if (draftedChunksCount >= 2) {
+                                LiquidGlassButton(
+                                    onClick = {
+                                        val assembled = wrChunks.mapNotNull { c ->
+                                            writingChunkDrafts[c.chunkId]?.trim()?.takeIf { it.isNotBlank() }
+                                        }.joinToString("\n\n")
+                                        if (assembled.isNotBlank()) {
+                                            writingDraft = assembled
+                                            writingChunkMode = 1
+                                            vm.notifyMessage("$draftedChunksCount paragraf digabungkan ke Esai Penuh.")
+                                        }
+                                    },
+                                    compact = true,
+                                    tint = LockInColors.AccentHi,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Gabung $draftedChunksCount Paragraf ke Esai Penuh ->", color = LockInColors.AccentHi, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
                         }
 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1470,8 +1542,14 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                         }
 
                         OutlinedTextField(
-                            value = writingDraft,
-                            onValueChange = { writingDraft = it },
+                            value = activeEditorText,
+                            onValueChange = { updated ->
+                                if (writingChunkMode == 0) {
+                                    writingChunkDrafts[activeWrChunk.chunkId] = updated
+                                } else {
+                                    writingDraft = updated
+                                }
+                            },
                             label = {
                                 Text(
                                     if (writingChunkMode == 0) "Tulis ${activeWrChunk.shortLabel} saja (Bahasa Inggris)..."
@@ -1494,7 +1572,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                             LiquidGlassButton(
                                 onClick = {
-                                    if (writingDraft.isNotBlank()) {
+                                    if (activeEditorText.isNotBlank()) {
                                         showWritingResetDialog = true
                                     } else {
                                         lastWritingEval = null
@@ -1510,7 +1588,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                                     val dur = ((System.currentTimeMillis() - writingStartedAtMs) / 1000L).toInt().coerceAtLeast(10)
                                     vm.clearAiCoach()
                                     if (writingChunkMode == 0) {
-                                        lastWritingChunkEval = vm.submitWritingChunk(activeWritingPrompt, activeWrChunk, writingDraft, dur)
+                                        lastWritingChunkEval = vm.submitWritingChunk(activeWritingPrompt, activeWrChunk, activeEditorText, dur)
                                         writingStartedAtMs = System.currentTimeMillis()
                                     } else {
                                         lastWritingEval = vm.submitAcademicWriting(activeWritingPrompt, writingDraft, dur)
@@ -1538,7 +1616,6 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                                     onNextChunk = {
                                         if (curIdx in 0 until wrChunks.lastIndex) {
                                             selectedWritingChunkId = wrChunks[curIdx + 1].chunkId
-                                            writingDraft = ""
                                             lastWritingChunkEval = null
                                             writingStartedAtMs = System.currentTimeMillis()
                                         }
@@ -1682,6 +1759,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .navigationBarsPadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -1944,6 +2022,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .navigationBarsPadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -2135,6 +2214,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .navigationBarsPadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -2660,8 +2740,33 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
             symbolMode = state.settings.mathSymbolMode,
             onToggleSymbolMode = { vm.setMathSymbolMode(it) },
             nodeTitleResolver = { nid -> state.masteryNodes.firstOrNull { it.id == nid }?.title ?: nid },
+            onOpenExamScratchpad = { prompt, key, typed, onCand ->
+                vm.openScratchpad(
+                    prompt = prompt,
+                    problemKey = key,
+                    typedUserAnswer = typed.takeIf { it.isNotBlank() }
+                ) { res -> onCand(res.candidateAnswer) }
+            },
             onDismiss = { activeMockBlueprintId = null },
             onReportFinished = { report -> vm.submitMockExamReport(report) }
+        )
+    }
+
+    showQuickSummaryNodeId?.let { sumNodeId ->
+        val notesMap = remember(state.settings.blockNotesJson) {
+            runCatching {
+                vm.json.decodeFromString<Map<String, List<UserBlockNote>>>(state.settings.blockNotesJson)
+            }.getOrDefault(emptyMap())
+        }
+        val titleFallback = state.masteryNodes.firstOrNull { it.id == sumNodeId }?.title ?: sumNodeId
+        val guide = remember(sumNodeId) { BlockSummaryRepository.guideFor(sumNodeId, titleFallback) }
+        BlockSummaryDialog(
+            guide = guide,
+            userNotes = notesMap[sumNodeId].orEmpty(),
+            symbolMode = state.settings.mathSymbolMode,
+            onToggleSymbolMode = { vm.setMathSymbolMode(it) },
+            onSaveNotes = { updatedList -> vm.saveBlockNotesMap(notesMap + (sumNodeId to updatedList)) },
+            onDismiss = { showQuickSummaryNodeId = null }
         )
     }
 
@@ -2669,13 +2774,20 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
         AlertDialog(
             onDismissRequest = { showWritingResetDialog = false },
             title = { Text("Hapus Draf Tulisan?") },
-            text = { Text("Draf esai pada prompt ini akan dikosongkan. Pastikan kamu sudah menyalin atau memeriksanya dulu.") },
+            text = { Text("Draf pada bagian ini akan dikosongkan. Pastikan kamu sudah menyalin atau memeriksanya dulu.") },
             confirmButton = {
                 TextButton(
                     onClick = {
                         showWritingResetDialog = false
-                        writingDraft = ""
+                        if (writingChunkMode == 0) {
+                            val wrChunks = PatternLearningEngine.writingChunksForTrack(writingTrackKey)
+                            val activeChunkId = wrChunks.firstOrNull { it.chunkId == selectedWritingChunkId }?.chunkId ?: wrChunks.firstOrNull()?.chunkId
+                            if (activeChunkId != null) writingChunkDrafts.remove(activeChunkId)
+                        } else {
+                            writingDraft = ""
+                        }
                         lastWritingEval = null
+                        lastWritingChunkEval = null
                         vm.clearAiCoach()
                     }
                 ) { Text("Hapus Draf", color = LockInColors.Urgent, fontWeight = FontWeight.Bold) }
@@ -2783,76 +2895,6 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                 }
                 Spacer(Modifier.height(16.dp))
             }
-        }
-    }
-}
-
-@Composable
-private fun QuietChip(
-    label: String,
-    active: Boolean,
-    hasDisclosure: Boolean = false,
-    onClick: () -> Unit
-) {
-    val shape = RoundedCornerShape(50)
-    Row(
-        modifier = Modifier
-            .defaultMinSize(minHeight = 34.dp)
-            .clip(shape)
-            .background(if (active) LockInColors.AccentBg else LockInColors.SurfaceAlt)
-            .border(
-                0.75.dp,
-                if (active) LockInColors.Accent.copy(alpha = 0.25f) else LockInColors.Hairline,
-                shape
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = if (active) LockInColors.AccentHi else LockInColors.Muted,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1
-        )
-        if (hasDisclosure) {
-            PhosphorIcon(
-                resId = R.drawable.ic_caret_right,
-                tint = if (active) LockInColors.AccentHi else LockInColors.Subtle,
-                size = 12.dp
-            )
-        }
-    }
-}
-
-@Composable
-private fun PromptHeaderActionRow(
-    hasCanvasResult: Boolean = false,
-    onOpenCanvas: () -> Unit,
-    onRefresh: () -> Unit
-) {
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            modifier = Modifier
-                .size(34.dp)
-                .clip(CircleShape)
-                .background(if (hasCanvasResult) LockInColors.AccentBg else LockInColors.SurfaceAlt)
-                .clickable(onClick = onOpenCanvas),
-            contentAlignment = Alignment.Center
-        ) {
-            PhosphorIcon(R.drawable.ic_pencil, tint = if (hasCanvasResult) LockInColors.AccentHi else LockInColors.Ink, size = 15.dp)
-        }
-        Box(
-            modifier = Modifier
-                .size(34.dp)
-                .clip(CircleShape)
-                .background(LockInColors.SurfaceAlt)
-                .clickable(onClick = onRefresh),
-            contentAlignment = Alignment.Center
-        ) {
-            PhosphorIcon(R.drawable.ic_refresh, tint = LockInColors.Accent, size = 15.dp)
         }
     }
 }

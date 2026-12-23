@@ -46,8 +46,14 @@ object ScheduleAlarmScheduler {
             if (pi != null) am.cancel(pi)
         }
         for (block in blocks.filter { it.isEnabled }) {
-            val remMinute = (block.startMinuteOfDay - block.reminderMinutesBefore).coerceAtLeast(0)
-            val triggerMillis = nextWeeklyTriggerMillisWib(block.dayOfWeek, remMinute)
+            val rawRem = block.startMinuteOfDay - block.reminderMinutesBefore
+            val (remDow, remMinute) = if (rawRem < 0) {
+                val prevDow = if (block.dayOfWeek <= 1) 7 else block.dayOfWeek - 1
+                prevDow to (rawRem + 1440)
+            } else {
+                block.dayOfWeek to rawRem
+            }
+            val triggerMillis = nextWeeklyTriggerMillisWib(remDow, remMinute)
             scheduleSingleTrigger(
                 context = context,
                 am = am,
@@ -55,7 +61,7 @@ object ScheduleAlarmScheduler {
                 title = block.title,
                 category = block.category,
                 duration = block.durationMinutes,
-                dayOfWeek = block.dayOfWeek,
+                dayOfWeek = remDow,
                 minuteOfDay = remMinute,
                 triggerMillis = triggerMillis
             )
@@ -284,6 +290,7 @@ class BootRescheduleReceiver : BroadcastReceiver(), KoinComponent {
             Intent.ACTION_LOCKED_BOOT_COMPLETED,
             Intent.ACTION_MY_PACKAGE_REPLACED,
             Intent.ACTION_DATE_CHANGED,
+            Intent.ACTION_TIME_CHANGED,
             Intent.ACTION_TIMEZONE_CHANGED,
             "android.intent.action.QUICKBOOT_POWERON"
         )
@@ -291,7 +298,9 @@ class BootRescheduleReceiver : BroadcastReceiver(), KoinComponent {
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                if (action == Intent.ACTION_DATE_CHANGED || action == Intent.ACTION_TIMEZONE_CHANGED) {
+                if (action == Intent.ACTION_DATE_CHANGED || action == Intent.ACTION_TIMEZONE_CHANGED || action == Intent.ACTION_TIME_CHANGED) {
+                    val blocks = db.scheduleDao().getAllOnce()
+                    ScheduleAlarmScheduler.scheduleAll(context, blocks)
                     com.lockin.app.widget.ScholarinWidgetUpdater.refreshAll(context)
                     return@launch
                 }
@@ -382,15 +391,45 @@ class NightlySchedulePlannerWorker(
     params: WorkerParameters
 ) : CoroutineWorker(appContext, params), KoinComponent {
     private val prefs: com.lockin.app.data.preferences.LockInPreferences by inject()
+    private val db: AppDatabase by inject()
 
     override suspend fun doWork(): Result {
         val nowWib = ZonedDateTime.now(WibTimeConverter.WIB_ZONE)
         if (nowWib.hour !in 19..22) return Result.success()
         val tomorrowIso = nowWib.toLocalDate().plusDays(1).toString()
         val settings = prefs.getCurrentSettings()
+        val nm = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+        // Contextual anti-procrastination Streak Guard nudge (20:00-22:00 WIB) if 0 study activity today
+        if (nowWib.hour >= 20) {
+            val todayStart = nowWib.toLocalDate().atStartOfDay(WibTimeConverter.WIB_ZONE).toInstant().toEpochMilli()
+            val todayMins = db.focusSessionDao().getSinceOnce(todayStart).sumOf { it.durationSeconds } / 60
+            val extMins = if (settings.externalStudyDateKey == nowWib.toLocalDate().toString()) settings.externalStudyTotalMinutes else 0
+            if (todayMins == 0 && extMins == 0) {
+                val pocketIntent = PendingIntent.getActivity(
+                    applicationContext, 3011,
+                    Intent(applicationContext, MainActivity::class.java).apply {
+                        putExtra(com.lockin.app.widget.WidgetIntentExtras.EXTRA_TAB, 0)
+                        putExtra(com.lockin.app.widget.WidgetIntentExtras.EXTRA_OPEN_POCKET_SPRINT, true)
+                    },
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val nudge = NotificationCompat.Builder(applicationContext, LockInApp.CHANNEL_REMINDERS)
+                    .setSmallIcon(R.drawable.ic_stat_lockin)
+                    .setLargeIcon(BitmapFactory.decodeResource(applicationContext.resources, R.drawable.logo_lockin))
+                    .setColor(0xFF3E523A.toInt())
+                    .setContentTitle("2 Menit Saja di Mode Saku")
+                    .setContentText("Tanpa buku & laptop: selesaikan 1 soal kilat malam ini biar streak tetap menyala (+2m Dompet Sosmed).")
+                    .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                    .setContentIntent(pocketIntent)
+                    .setAutoCancel(true)
+                    .build()
+                nm.notify(3011, nudge)
+            }
+        }
+
         if (settings.lastPlannedDateWib == tomorrowIso) return Result.success()
 
-        val nm = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val openIntent = PendingIntent.getActivity(
             applicationContext, 3008,
             Intent(applicationContext, MainActivity::class.java),

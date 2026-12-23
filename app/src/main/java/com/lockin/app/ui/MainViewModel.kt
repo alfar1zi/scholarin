@@ -47,9 +47,14 @@ import com.lockin.app.domain.PromotionExamEngine
 import com.lockin.app.domain.RecommendationEngine
 import com.lockin.app.domain.RecursiveLearnerEngine
 import com.lockin.app.domain.RecursiveLearnerProfile
+import android.app.AlarmManager
+import android.os.Build
+import com.lockin.app.domain.ExternalStudySummary
 import com.lockin.app.domain.SpeakingEvaluationEngine
 import com.lockin.app.domain.SpeakingFullAudit
 import com.lockin.app.domain.StemMicroCheckpoint
+import com.lockin.app.domain.StudyBankEngine
+import com.lockin.app.domain.StudyBankSnapshot
 import com.lockin.app.domain.OralDspMetrics
 import com.lockin.app.domain.UploadVerificationEngine
 import com.lockin.app.domain.WeaknessAndAdaptiveEngine
@@ -101,7 +106,8 @@ import java.util.UUID
 data class BlockerPermissionStatus(
     val usageAccess: Boolean = false,
     val accessibility: Boolean = false,
-    val overlay: Boolean = false
+    val overlay: Boolean = false,
+    val exactAlarm: Boolean = true
 ) {
     val allGranted: Boolean get() = usageAccess && accessibility && overlay
 }
@@ -132,6 +138,7 @@ data class ScratchpadRequest(
     val prompt: String,
     val expectedAnswer: String? = null,
     val solutionSteps: List<String> = emptyList(),
+    val typedUserAnswer: String? = null,
     val onComplete: (ScratchpadAnalysisResult) -> Unit
 )
 
@@ -169,6 +176,8 @@ data class MainUiState(
     val recommendedTomorrowSchedule: List<StudyScheduleBlockEntity> = emptyList(),
     val installedApps: List<InstalledAppInfo> = emptyList(),
     val permissions: BlockerPermissionStatus = BlockerPermissionStatus(),
+    val studyBank: StudyBankSnapshot = StudyBankEngine.snapshotForToday(LockInSettings()),
+    val externalStudy: ExternalStudySummary = ExternalStudySummary(0, 0, emptyList(), ""),
     val isBusySyncing: Boolean = false,
     val statusMessage: String? = null
 )
@@ -409,6 +418,7 @@ class MainViewModel(
         problemKey: String = prompt,
         expectedAnswer: String? = null,
         solutionSteps: List<String> = emptyList(),
+        typedUserAnswer: String? = null,
         onComplete: (ScratchpadAnalysisResult) -> Unit
     ) {
         _aiCoachState.value = AiCoachUiState()
@@ -417,6 +427,7 @@ class MainViewModel(
             prompt = prompt,
             expectedAnswer = expectedAnswer,
             solutionSteps = solutionSteps,
+            typedUserAnswer = typedUserAnswer,
             onComplete = onComplete
         )
     }
@@ -426,15 +437,23 @@ class MainViewModel(
         _scratchpadRequest.value = null
     }
 
+    private val externalStudyFlow = MutableStateFlow(ExternalStudySummary(0, 0, emptyList(), ""))
+
     // Only pass low-frequency isRecording boolean into coreFlow so 30Hz PCM waveform ticks
     // never recompute BKT, schedules, or scholarships every frame!
     private val recordingStateOnlyFlow = audioRecorder.meter
         .map { OralMeterState(isRecording = it.isRecording) }
         .distinctUntilChanged()
 
+    // Decouple 1Hz timer remainingSeconds from domain recomputation so BKT/Weakness/Recursive/Widget
+    // engines NEVER recompute every second while the timer is ticking!
+    private val timerPhaseOnlyFlow = FocusTimerStateHolder.state
+        .map { it.copy(remainingSeconds = 0) }
+        .distinctUntilChanged()
+
     private val coreFlow = combine(
         prefs.settingsFlow,
-        FocusTimerStateHolder.state,
+        timerPhaseOnlyFlow,
         recordingStateOnlyFlow,
         db.scholarshipDao().observeAll(),
         db.documentDao().observeAll(),
@@ -476,13 +495,14 @@ class MainViewModel(
         )
     }
 
-    val uiState: StateFlow<MainUiState> = combine(
+    private val baseDomainStateFlow = combine(
         coreFlow,
         secondaryFlow,
         installedAppsFlow,
         permissionsFlow,
         busySyncFlow,
-        statusMsgFlow
+        statusMsgFlow,
+        externalStudyFlow
     ) { arr ->
         val core = arr[0] as CoreBundle
         val sec = arr[1] as SecondaryBundle
@@ -491,9 +511,9 @@ class MainViewModel(
         val perms = arr[3] as BlockerPermissionStatus
         val syncing = arr[4] as Boolean
         val msg = arr[5] as String?
+        val extStudy = arr[6] as ExternalStudySummary
 
         val now = System.currentTimeMillis()
-        val weakness = WeaknessAndAdaptiveEngine.analyze(sec.recordings, sec.attempts, core.mastery, sec.mockExams)
         val adaptivePlan = AdaptiveLearningEngine.computePlan(
             nowEpoch = now,
             masteryNodes = core.mastery,
@@ -501,6 +521,13 @@ class MainViewModel(
             oralRecordings = sec.recordings,
             mextEnabled = core.settings.mextTrackEnabled,
             mockExamSessions = sec.mockExams
+        )
+        val weakness = WeaknessAndAdaptiveEngine.analyze(
+            oralRecordings = sec.recordings,
+            practiceAttempts = sec.attempts,
+            masteryNodes = core.mastery,
+            mockExamSessions = sec.mockExams,
+            precomputedPlan = adaptivePlan
         )
         val patternProfile = PatternLearningEngine.computeAdaptiveProfile(sec.attempts, sec.recordings)
         val wibTodayDate = WibTimeConverter.toWibDate(now)
@@ -575,18 +602,30 @@ class MainViewModel(
             recommendedTomorrowSchedule = recommendedTomorrow,
             installedApps = apps,
             permissions = perms,
+            studyBank = StudyBankEngine.snapshotForToday(core.settings, wibTodayDate.toString()),
+            externalStudy = extStudy,
             isBusySyncing = syncing,
             statusMessage = msg
         )
-    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), MainUiState())
+    }.flowOn(Dispatchers.Default)
+
+    // Cheap O(1) overlay of live 1Hz FocusTimer countdown without triggering domain engine recomputation
+    val uiState: StateFlow<MainUiState> = combine(
+        baseDomainStateFlow,
+        FocusTimerStateHolder.state
+    ) { base, liveTimer ->
+        base.copy(timer = liveTimer)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), MainUiState())
 
     init {
         refreshPermissionsAndApps()
+        syncExternalStudyUsage(notifyIfEarned = false)
         checkForAppUpdate(silent = true)
     }
 
     fun onAppResumed() {
         refreshPermissionsAndApps()
+        syncExternalStudyUsage(notifyIfEarned = true)
         val cur = _appUpdateState.value
         // Auto-resume APK installer cleanly ONLY after re-verifying SHA-256 on Dispatchers.IO and checking no active focus/audio session
         val live = uiState.value
@@ -627,11 +666,18 @@ class MainViewModel(
     fun checkForAppUpdate(silent: Boolean = false) {
         if (_appUpdateState.value.checking || _appUpdateState.value.downloading) return
         viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            if (silent) {
+                val lastPersistedCheck = runCatching { prefs.getCurrentSettings().lastUpdateCheckEpoch }.getOrDefault(0L)
+                if (now - lastPersistedCheck < 6L * 3600_000L) {
+                    return@launch
+                }
+            }
             _appUpdateState.value = _appUpdateState.value.copy(
                 checking = true,
                 statusMessage = if (silent) _appUpdateState.value.statusMessage else "Mengecek rilis terbaru di GitHub..."
             )
-            val now = System.currentTimeMillis()
+            runCatching { prefs.setLastUpdateCheckEpoch(now) }
             appUpdateManager.checkLatestRelease()
                 .onSuccess { info ->
                     if (info != null) {
@@ -793,13 +839,84 @@ class MainViewModel(
     }
 
     fun refreshPermissionsAndApps() {
+        val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+        val canExact = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching { am?.canScheduleExactAlarms() ?: false }.getOrDefault(false)
+        } else true
         permissionsFlow.value = BlockerPermissionStatus(
             usageAccess = UsageStatsQuotaTracker.hasUsageStatsPermission(context),
             accessibility = AppBlockerAccessibilityService.isAccessibilityEnabled(context),
-            overlay = Settings.canDrawOverlays(context)
+            overlay = Settings.canDrawOverlays(context),
+            exactAlarm = canExact
         )
         viewModelScope.launch(Dispatchers.IO) {
             installedAppsFlow.value = UsageStatsQuotaTracker.getLaunchableInstalledApps(context)
+        }
+    }
+
+    fun syncExternalStudyUsage(notifyIfEarned: Boolean = false) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (!UsageStatsQuotaTracker.hasUsageStatsPermission(context)) return@launch
+            val summary = runCatching { UsageStatsQuotaTracker.getTodayExternalStudySummary(context) }.getOrNull() ?: return@launch
+            externalStudyFlow.value = summary
+            if (summary.totalCreditedMinutes > 0) {
+                val (deltaStudyMins, grantedBankSec) = prefs.syncExternalStudyUsage(
+                    totalCreditedMinutes = summary.totalCreditedMinutes,
+                    summaryText = summary.summaryText
+                )
+                if (notifyIfEarned && deltaStudyMins >= 5 && grantedBankSec >= 60) {
+                    statusMsgFlow.value = "Belajar eksternal terdeteksi (+${deltaStudyMins}m: ${summary.summaryText}) -> +${grantedBankSec / 60}m Dompet Sosmed!"
+                    ScholarinWidgetUpdater.refreshAll(context)
+                }
+            }
+        }
+    }
+
+    fun setStudyBankConfig(
+        enabled: Boolean? = null,
+        dailyCapMinutes: Int? = null,
+        minutesPerReward: Int? = null,
+        quizRewardMinutes: Int? = null,
+        mindfulPauseSeconds: Int? = null,
+        blockYoutubeShorts: Boolean? = null,
+        blockBrowserSocials: Boolean? = null
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            prefs.setStudyBankConfig(
+                enabled = enabled,
+                dailyCapMinutes = dailyCapMinutes,
+                minutesPerReward = minutesPerReward,
+                quizRewardMinutes = quizRewardMinutes,
+                mindfulPauseSeconds = mindfulPauseSeconds,
+                blockYoutubeShorts = blockYoutubeShorts,
+                blockBrowserSocials = blockBrowserSocials
+            )
+        }
+    }
+
+    fun earnPocketSprintReward(modeLabel: String, nodeId: String, summaryNote: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val grantedSec = prefs.creditStudyBankFromQuickQuiz()
+            val now = System.currentTimeMillis()
+            db.focusSessionDao().insert(
+                FocusSessionEntity(
+                    id = "pocket_${UUID.randomUUID().toString().take(8)}",
+                    startedAtEpoch = now - 120_000L,
+                    endedAtEpoch = now,
+                    durationSeconds = 120,
+                    category = if (nodeId.startsWith("eng_")) "ENGLISH" else "MATH",
+                    linkedId = nodeId,
+                    linkedTitle = "Mode Saku ($modeLabel): $summaryNote",
+                    mode = "POCKET_SPRINT",
+                    completed = true
+                )
+            )
+            if (nodeId.isNotBlank()) {
+                db.masteryDao().addMinutes(nodeId, 2)
+            }
+            ScholarinWidgetUpdater.refreshAll(context)
+            val bonusText = if (grantedSec > 0) "+${grantedSec / 60}m masuk Dompet Sosmed!" else "Batas harian Dompet Sosmed sudah penuh, tapi progres & streak tercatat."
+            statusMsgFlow.value = "Mode Saku ($modeLabel) selesai. $bonusText"
         }
     }
 
@@ -1168,6 +1285,7 @@ class MainViewModel(
                     db.masteryDao().update(updatedNode)
                     updatedNodes = updatedNodes.map { if (it.id == updatedNode.id) updatedNode else it }
                 }
+                prefs.creditStudyBankFromQuickQuiz()
             }
 
             // Detect deterministic level-up or new curriculum block unlock right after attempt
@@ -1384,6 +1502,7 @@ class MainViewModel(
                     )
                 )
                 db.masteryDao().addMinutes("eng_academic_writing", (durationSeconds / 60).coerceAtLeast(1))
+                if (ev.passed) prefs.creditStudyBankFromQuickQuiz()
                 ScholarinWidgetUpdater.refreshAll(context)
             }
             statusMsgFlow.value = if (ev.passed) {
@@ -1425,6 +1544,7 @@ class MainViewModel(
                     )
                 )
                 db.masteryDao().addMinutes(targetNode, 2)
+                if (ev.passed) prefs.creditStudyBankFromQuickQuiz()
                 ScholarinWidgetUpdater.refreshAll(context)
             }
             statusMsgFlow.value = if (ev.passed) {
@@ -1705,7 +1825,9 @@ class MainViewModel(
         notes: String,
         transcript: String = speechTranscriber.state.value.finalTranscript,
         expectedNumericAnswer: Double? = null,
-        solutionSteps: List<String> = emptyList()
+        solutionSteps: List<String> = emptyList(),
+        activeChunk: PatternChunkBlueprint? = null,
+        onChunkEvaluated: ((PatternChunkEvaluation) -> Unit)? = null
     ) {
         viewModelScope.launch {
             busySyncFlow.value = true
@@ -1729,6 +1851,15 @@ class MainViewModel(
                 solutionSteps = solutionSteps
             )
             _lastSpeakingAudit.value = audit
+            val chunkEval = activeChunk?.let { ch ->
+                PatternLearningEngine.evaluateSpeakingChunk(
+                    chunk = ch,
+                    promptText = promptTitle,
+                    transcript = transcript,
+                    dsp = res.dspMetrics
+                )
+            }
+            val combinedNotes = if (chunkEval != null) "$notes | ${chunkEval.telemetryTag}" else notes
             val effectiveRating = if (res.suggestedRating == "SMOOTH" && audit.overallScore < 68) "NEEDS_POLISH" else res.suggestedRating
             kotlinx.coroutines.withContext(Dispatchers.IO) {
                 db.oralRecordingDao().insert(
@@ -1749,7 +1880,7 @@ class MainViewModel(
                         coachingAdvice = audit.summaryAdvice,
                         selfRating = effectiveRating,
                         createdAtEpoch = System.currentTimeMillis(),
-                        notes = notes,
+                        notes = combinedNotes,
                         overallScore = audit.overallScore,
                         estimatedBand = audit.estimatedBand.toString(),
                         fillerStretchCount = res.dspMetrics.fillerStretchCount,
@@ -1763,12 +1894,22 @@ class MainViewModel(
                 if (audit.overallScore >= 68 && res.pausesOver5Sec == 0) {
                     db.masteryDao().addProblems(targetId, 1)
                 }
+                if (audit.overallScore >= 65 || chunkEval?.passed == true) {
+                    prefs.creditStudyBankFromQuickQuiz()
+                }
+            }
+            if (chunkEval != null) {
+                onChunkEvaluated?.invoke(chunkEval)
             }
             // Clear transcript after saving so it never leaks into the next prompt
             speechTranscriber.clear()
             ScholarinWidgetUpdater.refreshAll(context)
             busySyncFlow.value = false
-            statusMsgFlow.value = "Speaking diaudit (~Band ${audit.estimatedBand} | ${audit.overallScore}/100): ${audit.summaryAdvice}"
+            statusMsgFlow.value = if (chunkEval != null) {
+                "Speaking ${activeChunk.shortLabel} (${chunkEval.scorePercent}%) + DSP (~Band ${audit.estimatedBand}) tersimpan!"
+            } else {
+                "Speaking diaudit (~Band ${audit.estimatedBand} | ${audit.overallScore}/100): ${audit.summaryAdvice}"
+            }
         }
     }
 

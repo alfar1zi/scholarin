@@ -70,18 +70,60 @@ class FocusTimerForegroundService : Service() {
     private val activeSessionToken = AtomicLong(0L)
     @Volatile private var targetEndEpochMs: Long = 0L
     private var cachedLogoBitmap: android.graphics.Bitmap? = null
+    @Volatile private var strictModeActive: Boolean = true
 
     override fun onCreate() {
         super.onCreate()
         cachedLogoBitmap = runCatching { BitmapFactory.decodeResource(resources, R.drawable.logo_lockin) }.getOrNull()
+        scope.launch(Dispatchers.IO) {
+            runCatching { strictModeActive = prefs.getCurrentSettings().strictModeEnabled }
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent == null) {
-            stopSelf()
-            return START_NOT_STICKY
+            // START_STICKY recovery after OS kill: resume persisted countdown without losing elapsed study minutes
+            scope.launch {
+                val s = runCatching { prefs.getCurrentSettings() }.getOrNull()
+                val now = System.currentTimeMillis()
+                if (s != null && s.focusTimerRunning && s.activeFocusEndsAtEpoch > now) {
+                    strictModeActive = s.strictModeEnabled
+                    val remSec = ((s.activeFocusEndsAtEpoch - now + 999L) / 1000L).toInt().coerceAtLeast(1)
+                    val totalSec = s.activeTimerTotalSeconds.coerceAtLeast(remSec)
+                    val startedAt = if (s.activeTimerStartedAtEpoch > 0L) s.activeTimerStartedAtEpoch else now - (totalSec - remSec) * 1000L
+                    targetEndEpochMs = s.activeFocusEndsAtEpoch
+                    stoppingGuard.set(false)
+                    FocusTimerStateHolder.update {
+                        FocusTimerUiState(
+                            isRunning = true,
+                            isPaused = false,
+                            title = s.activeFocusTitle.ifBlank { "Deep Work" },
+                            category = s.activeFocusCategory,
+                            linkedId = s.activeFocusLinkedId,
+                            mode = s.activeFocusMode,
+                            totalSeconds = totalSec,
+                            remainingSeconds = remSec,
+                            startedAtEpoch = startedAt,
+                            blockApps = s.activeFocusBlockApps
+                        )
+                    }
+                    val notif = buildNotification()
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+                    } else {
+                        startForeground(NOTIF_ID, notif)
+                    }
+                    launchTicker()
+                } else {
+                    if (s?.focusTimerRunning == true) {
+                        prefs.setActiveTimerState(running = false, blockApps = false)
+                    }
+                    stopSelf()
+                }
+            }
+            return START_STICKY
         }
         when (intent.action) {
             ACTION_START -> {
@@ -98,7 +140,7 @@ class FocusTimerForegroundService : Service() {
             ACTION_STOP -> stopAndPersist(completed = false)
             else -> if (!FocusTimerStateHolder.state.value.isRunning) stopSelf()
         }
-        return START_NOT_STICKY
+        return START_STICKY
     }
 
     private fun startSession(title: String, category: String, linkedId: String, mode: String, totalSec: Int, blockApps: Boolean) {
@@ -124,6 +166,7 @@ class FocusTimerForegroundService : Service() {
         }
         scope.launch {
             if (activeSessionToken.get() != token) return@launch
+            strictModeActive = runCatching { prefs.getCurrentSettings().strictModeEnabled }.getOrDefault(true)
             prefs.setActiveTimerState(
                 running = true,
                 title = title,
@@ -131,8 +174,11 @@ class FocusTimerForegroundService : Service() {
                 linkedId = linkedId,
                 mode = mode,
                 endsAtEpoch = targetEndEpochMs,
-                blockApps = effectiveBlock
+                blockApps = effectiveBlock,
+                startedAtEpoch = now,
+                totalSeconds = totalSec
             )
+            updateNotification()
         }
         val notif = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -200,7 +246,7 @@ class FocusTimerForegroundService : Service() {
                     break
                 } else {
                     FocusTimerStateHolder.update { it.copy(remainingSeconds = next) }
-                    updateNotification()
+                    // Notification uses native Android countdown chronometer (zero 1Hz nm.notify spam)
                 }
             }
         }
@@ -229,6 +275,7 @@ class FocusTimerForegroundService : Service() {
                     prefs.setActiveTimerState(running = false, blockApps = false)
                 }
                 val isBreak = cur.mode == "SHORT_BREAK" || cur.mode == "LONG_BREAK"
+                var earnedBankSec = 0
                 if (!isBreak && elapsedSeconds >= 60) {
                     val loggedMins = (elapsedSeconds / 60).coerceAtLeast(1)
                     db.focusSessionDao().insert(
@@ -251,10 +298,13 @@ class FocusTimerForegroundService : Service() {
                             db.masteryDao().addMinutes(cur.linkedId, loggedMins)
                         }
                     }
+                    earnedBankSec = runCatching {
+                        prefs.creditStudyBankFromStudySeconds(elapsedSeconds)
+                    }.getOrDefault(0)
                     com.lockin.app.widget.ScholarinWidgetUpdater.refreshAll(this@FocusTimerForegroundService)
                 }
                 if (completed) {
-                    notifyCompleted(cur.title, elapsedSeconds / 60)
+                    notifyCompleted(cur.title, elapsedSeconds / 60, earnedBankSec)
                 }
             }
             if (activeSessionToken.get() == stopToken) {
@@ -264,7 +314,7 @@ class FocusTimerForegroundService : Service() {
         }
     }
 
-    private fun notifyCompleted(title: String, mins: Int) {
+    private fun notifyCompleted(title: String, mins: Int, earnedBankSec: Int = 0) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
         val openIntent = PendingIntent.getActivity(
             this, 0,
@@ -272,11 +322,12 @@ class FocusTimerForegroundService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val logoBitmap = cachedLogoBitmap ?: BitmapFactory.decodeResource(resources, R.drawable.logo_lockin)
+        val bankBonus = if (earnedBankSec >= 60) " (+${earnedBankSec / 60}m Dompet Sosmed)" else ""
         val n = NotificationCompat.Builder(this, LockInApp.CHANNEL_REMINDERS)
             .setSmallIcon(R.drawable.ic_stat_lockin)
             .setLargeIcon(logoBitmap)
             .setColor(0xFF3E523A.toInt())
-            .setContentTitle("Sesi Fokus Scholarin Selesai ($mins menit)")
+            .setContentTitle("Sesi Fokus Scholarin Selesai (${mins}m)$bankBonus")
             .setContentText("Tercatat untuk: $title. Istirahat sejenak atau lanjut blok berikutnya.")
             .setContentIntent(openIntent)
             .setAutoCancel(true)
@@ -310,25 +361,43 @@ class FocusTimerForegroundService : Service() {
 
         val logoBitmap = cachedLogoBitmap ?: BitmapFactory.decodeResource(resources, R.drawable.logo_lockin)
         val isBreak = cur.mode == "SHORT_BREAK" || cur.mode == "LONG_BREAK"
+        val strictLockOn = !isBreak && cur.blockApps && strictModeActive && !cur.isPaused
         val notifBody = when {
             isBreak -> "Istirahat sejenak · Sosmed bebas"
             cur.isPaused && cur.blockApps -> "Dijeda · Kunci sosmed jeda sementara"
             cur.isPaused -> "Dijeda · Belajar tambahan (sosmed bebas)"
+            strictLockOn -> "Strict Fokus Terkunci · Buka Scholarin untuk akhiri sesi"
             cur.blockApps -> "Fokus Terkunci · Sosmed diblokir | WhatsApp, AI, Chrome & YouTube bebas"
-            else -> "Belajar Tambahan · Timer fokus berjalan tanpa blokir aplikasi"
+            else -> "Belajar Tambahan · Timer fokus berjalan"
         }
-        return NotificationCompat.Builder(this, LockInApp.CHANNEL_TIMER)
+        val builder = NotificationCompat.Builder(this, LockInApp.CHANNEL_TIMER)
             .setSmallIcon(R.drawable.ic_stat_lockin)
             .setLargeIcon(logoBitmap)
             .setColor(0xFF3E523A.toInt())
-            .setContentTitle("${cur.title} · $timeText")
+            .setContentTitle(if (cur.isPaused) "${cur.title} · $timeText (Jeda)" else cur.title)
             .setContentText(notifBody)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(openIntent)
-            .addAction(0, if (cur.isPaused) "Lanjut" else "Jeda", toggleActionIntent)
-            .addAction(0, "Selesai", stopActionIntent)
-            .build()
+
+        if (!cur.isPaused && targetEndEpochMs > System.currentTimeMillis()) {
+            builder
+                .setShowWhen(true)
+                .setWhen(targetEndEpochMs)
+                .setUsesChronometer(true)
+                .setChronometerCountDown(true)
+        } else {
+            builder.setShowWhen(false)
+        }
+
+        // Anti-cheat: hide 1-tap Pause/Stop from notification shade while Strict Mode + App Lock is active
+        if (!strictLockOn) {
+            builder.addAction(0, if (cur.isPaused) "Lanjut" else "Jeda", toggleActionIntent)
+            builder.addAction(0, "Selesai", stopActionIntent)
+        } else {
+            builder.addAction(0, "Buka Scholarin", openIntent)
+        }
+        return builder.build()
     }
 
     private fun updateNotification() {

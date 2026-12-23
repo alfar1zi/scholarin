@@ -119,7 +119,7 @@ object WidgetDataAggregator {
             // Every 15 focused minutes counts as 1 contribution unit
             pointsByDate[d] = (pointsByDate[d] ?: 0) + (mins / 15).coerceAtLeast(1)
         }
-        attempts.filter { !it.id.startsWith("diag_") }.forEach { a ->
+        attempts.filter { !it.id.startsWith("diag_") && it.difficulty != "PAT_STAGE" && !it.id.startsWith("stchk_") }.forEach { a ->
             val d = Instant.ofEpochMilli(a.createdAtEpoch).atZone(zone).toLocalDate()
             pointsByDate[d] = (pointsByDate[d] ?: 0) + 1
         }
@@ -382,7 +382,7 @@ object WidgetDataAggregator {
 
         val activeDates = buildSet {
             sessions.forEach { add(Instant.ofEpochMilli(it.startedAtEpoch).atZone(zone).toLocalDate()) }
-            attempts.filter { !it.id.startsWith("diag_") }.forEach {
+            attempts.filter { !it.id.startsWith("diag_") && it.difficulty != "DIAGNOSTIC" && it.difficulty != "PAT_STAGE" && !it.id.startsWith("stchk_") }.forEach {
                 add(Instant.ofEpochMilli(it.createdAtEpoch).atZone(zone).toLocalDate())
             }
             oralRecordings.filter { !it.id.startsWith("diag_") && it.filePath.isNotBlank() }.forEach {
@@ -436,13 +436,20 @@ object WidgetDataAggregator {
         nowEpoch: Long,
         sessions: List<FocusSessionEntity>,
         attempts: List<PracticeAttemptEntity>,
-        oralRecordings: List<OralDrillRecordingEntity>
+        oralRecordings: List<OralDrillRecordingEntity>,
+        externalStudyMinutesToday: Int = 0
     ): Int {
         val zone = WibTimeConverter.WIB_ZONE
         val today = Instant.ofEpochMilli(nowEpoch).atZone(zone).toLocalDate()
         val activeDates = buildSet {
+            if (externalStudyMinutesToday >= 5) add(today)
             sessions.forEach { add(Instant.ofEpochMilli(it.startedAtEpoch).atZone(zone).toLocalDate()) }
-            attempts.filter { !it.id.startsWith("diag_") && it.difficulty != "DIAGNOSTIC" }.forEach {
+            attempts.filter {
+                !it.id.startsWith("diag_") &&
+                    it.difficulty != "DIAGNOSTIC" &&
+                    it.difficulty != "PAT_STAGE" &&
+                    !it.id.startsWith("stchk_")
+            }.forEach {
                 add(Instant.ofEpochMilli(it.createdAtEpoch).atZone(zone).toLocalDate())
             }
             oralRecordings.filter { !it.id.startsWith("diag_") && it.filePath.isNotBlank() }.forEach {

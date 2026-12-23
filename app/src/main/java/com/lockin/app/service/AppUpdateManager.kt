@@ -228,8 +228,12 @@ class AppUpdateManager(
                 partFile.copyTo(finalFile, overwrite = true)
                 partFile.delete()
             }
-            // Persist verified SHA-256 sidecar so resuming install after Settings permission re-verifies file integrity
-            runCatching { File(updatesDir, "$safeName.sha256").writeText(computedSha, Charsets.UTF_8) }
+            // Persist verified SHA-256 sidecar atomically; fail explicitly if disk write fails so resume check stays reliable
+            val shaSidecar = File(updatesDir, "$safeName.sha256")
+            runCatching { shaSidecar.writeText(computedSha, Charsets.UTF_8) }.onFailure {
+                finalFile.delete()
+                error("Gagal menyimpan verifikasi SHA-256 lokal (${it.message}).")
+            }
 
             // 3. Flush Room SQLite WAL cleanly into main .db file before upgrade
             runCatching {

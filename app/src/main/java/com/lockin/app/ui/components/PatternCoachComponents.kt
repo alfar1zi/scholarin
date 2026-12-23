@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -27,11 +28,52 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.lockin.app.R
 import com.lockin.app.domain.PatternChunkBlueprint
 import com.lockin.app.domain.PatternChunkEvaluation
 import com.lockin.app.domain.StemMicroCheckpoint
 import com.lockin.app.domain.SubPatternMasteryState
 import com.lockin.app.ui.theme.LockInColors
+
+@Composable
+fun QuietChip(
+    label: String,
+    active: Boolean,
+    hasDisclosure: Boolean = false,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(50)
+    Row(
+        modifier = Modifier
+            .defaultMinSize(minHeight = 34.dp)
+            .clip(shape)
+            .background(if (active) LockInColors.AccentBg else LockInColors.SurfaceAlt)
+            .border(
+                0.75.dp,
+                if (active) LockInColors.Accent.copy(alpha = 0.25f) else LockInColors.Hairline,
+                shape
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (active) LockInColors.AccentHi else LockInColors.Muted,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1
+        )
+        if (hasDisclosure) {
+            PhosphorIcon(
+                resId = R.drawable.ic_caret_right,
+                tint = if (active) LockInColors.AccentHi else LockInColors.Subtle,
+                size = 12.dp
+            )
+        }
+    }
+}
 
 @Composable
 fun PatternChunkStrip(
@@ -124,9 +166,10 @@ fun PatternChunkStrip(
 fun PatternRecipeCard(
     chunk: PatternChunkBlueprint,
     masteryState: SubPatternMasteryState?,
+    defaultExpanded: Boolean = true,
     onInsertStem: ((String) -> Unit)? = null
 ) {
-    var expanded by remember(chunk.chunkId) { mutableStateOf(true) }
+    var expanded by remember(chunk.chunkId, defaultExpanded) { mutableStateOf(defaultExpanded) }
     var showExample by remember(chunk.chunkId) { mutableStateOf(false) }
 
     Column(
@@ -340,14 +383,34 @@ fun PatternChunkAuditCard(
             fontWeight = FontWeight.Medium
         )
 
-        if (hasNextChunk && evaluation.passed) {
+        if (evaluation.beforeAfterUpgrade.isNotBlank()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(LockInColors.Surface.copy(alpha = 0.85f))
+                    .padding(10.dp)
+            ) {
+                Text(
+                    text = evaluation.beforeAfterUpgrade,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = LockInColors.Muted
+                )
+            }
+        }
+
+        if (hasNextChunk) {
             LiquidGlassButton(
                 onClick = onNextChunk,
                 compact = true,
                 tint = LockInColors.AccentHi,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("Lanjut ke Pecahan Berikutnya ->", color = LockInColors.AccentHi, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = if (evaluation.passed) "Lanjut ke Pecahan Berikutnya ->" else "Pindah ke Pecahan Berikutnya ->",
+                    color = LockInColors.AccentHi,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
         }
     }

@@ -146,7 +146,7 @@ object RecursiveLearnerEngine {
         mockExamSessions: List<MockExamSessionEntity>
     ): RecursiveLearnerProfile {
         val realAttempts = practiceAttempts
-            .filter { it.difficulty != "DIAGNOSTIC" }
+            .filter { it.difficulty != "DIAGNOSTIC" && !PatternLearningEngine.isChunkOrStageAttempt(it) }
             .sortedBy { it.createdAtEpoch }
         val writingNodeIds = setOf("eng_academic_writing", "eng_writing_academic")
         val realStemAttempts = realAttempts.filter {

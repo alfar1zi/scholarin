@@ -85,7 +85,7 @@ fun MasteryScreen(
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var activeTab by rememberSaveable { mutableIntStateOf(0) }
-    var inspectedNode by remember { mutableStateOf<MasteryNodeEntity?>(null) }
+    var inspectedNodeId by remember { mutableStateOf<String?>(null) }
     var summaryNode by remember { mutableStateOf<MasteryNodeEntity?>(null) }
     var inspectedProject by remember { mutableStateOf<PortfolioProjectEntity?>(null) }
     var tutorialProject by remember { mutableStateOf<PortfolioProjectEntity?>(null) }
@@ -189,7 +189,7 @@ fun MasteryScreen(
                                                 leadingDotColor = if (isLockedPrereq) null else dotColor,
                                                 leadingIconRes = if (isLockedPrereq) R.drawable.ic_lock else null,
                                                 muted = isLockedPrereq,
-                                                onClick = { inspectedNode = node }
+                                                onClick = { inspectedNodeId = node.id }
                                             )
                                             if (idx < groupNodes.lastIndex) {
                                                 IosGroupDivider(startIndent = 62.dp)
@@ -244,7 +244,7 @@ fun MasteryScreen(
                                     leadingDotColor = if (isLockedPrereq) null else dotColor,
                                     leadingIconRes = if (isLockedPrereq) R.drawable.ic_lock else null,
                                     muted = isLockedPrereq,
-                                    onClick = { inspectedNode = node }
+                                    onClick = { inspectedNodeId = node.id }
                                 )
                                 if (idx < nodes.lastIndex) {
                                     IosGroupDivider(startIndent = 62.dp)
@@ -389,18 +389,20 @@ fun MasteryScreen(
         }
     }
 
-    // SHEET 1: Topic / Mastery Detail
-    inspectedNode?.let { node ->
+    // SHEET 1: Topic / Mastery Detail (always resolves LIVE node from state so stage/minutes never go stale)
+    inspectedNodeId?.let { nodeId ->
+        val node = state.masteryNodes.firstOrNull { it.id == nodeId } ?: return@let
         val bkt = bktById[node.id]
         val resources = remember(node.resourcesJson) {
             runCatching { vm.json.decodeFromString<List<LearningResource>>(node.resourcesJson) }.getOrDefault(emptyList())
         }
         CalmBottomSheet(
-            onDismissRequest = { inspectedNode = null }
+            onDismissRequest = { inspectedNodeId = null }
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .navigationBarsPadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -427,7 +429,7 @@ fun MasteryScreen(
                                 onClick = {
                                     if (res.url.isNotBlank()) openUrlInChrome(context, res.url)
                                     else {
-                                        inspectedNode = null
+                                        inspectedNodeId = null
                                         onNavigateToFocus()
                                     }
                                 }
@@ -527,7 +529,7 @@ fun MasteryScreen(
                 LiquidGlassButton(
                     onClick = {
                         summaryNode = node
-                        inspectedNode = null
+                        inspectedNodeId = null
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -546,7 +548,7 @@ fun MasteryScreen(
                                     openMockId = bkt.pendingExamBlueprintId
                                 )
                             )
-                            inspectedNode = null
+                            inspectedNodeId = null
                             onNavigateToFocus()
                         },
                         modifier = Modifier.fillMaxWidth()
@@ -575,7 +577,7 @@ fun MasteryScreen(
                                         category = targetPillar
                                     )
                                 )
-                                inspectedNode = null
+                                inspectedNodeId = null
                                 onNavigateToFocus()
                             },
                             modifier = Modifier.fillMaxWidth()
@@ -594,7 +596,7 @@ fun MasteryScreen(
                         LiquidGlassButton(
                             onClick = {
                                 vm.cycleMasteryStage(node)
-                                inspectedNode = null
+                                inspectedNodeId = null
                             },
                             modifier = Modifier.weight(1f)
                         ) { Text("Ubah Tahap", color = LockInColors.Ink, fontWeight = FontWeight.SemiBold) }
@@ -615,7 +617,7 @@ fun MasteryScreen(
                                         category = node.pillar
                                     )
                                 )
-                                inspectedNode = null
+                                inspectedNodeId = null
                                 onNavigateToFocus()
                             },
                             modifier = Modifier.weight(1f)

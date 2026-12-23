@@ -25,6 +25,8 @@ object WidgetIntentExtras {
     const val EXTRA_PROBLEM_SEED = "scholarin_widget_problem_seed"
     const val EXTRA_PROBLEM_LEVEL = "scholarin_widget_problem_level"
     const val EXTRA_OPEN_CANVAS = "scholarin_widget_open_canvas"
+    const val EXTRA_OPEN_POCKET_SPRINT = "scholarin_open_pocket_sprint"
+    const val EXTRA_START_QUICK_SPRINT_MIN = "scholarin_start_quick_sprint_min"
 }
 
 /**

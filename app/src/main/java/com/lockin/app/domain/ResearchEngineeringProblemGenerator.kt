@@ -78,8 +78,8 @@ object ResearchEngineeringProblemGenerator {
                 )
             }
             2 -> {
-                // First-order ODE decay x'(t) = -k*x(t): time constant tau = 1/k
-                val k = listOf(2, 4, 5, 10)[rng.nextInt(4)]
+                // First-order ODE decay x'(t) = -k*x(t): time constant tau = 1/k (8 clean values)
+                val k = listOf(1, 2, 4, 5, 8, 10, 20, 25)[rng.nextInt(8)]
                 val tau = 1.0 / k
                 PracticeProblem(
                     id = "res_la2_ode_$k",
@@ -281,9 +281,12 @@ object ResearchEngineeringProblemGenerator {
     private fun genProbBayesian(rng: Random, nodeId: String, lvl: Int): PracticeProblem {
         return when (lvl) {
             1 -> {
-                // Independent Gaussian Variance Addition: Var(X + Y) = sigma_1^2 + sigma_2^2
-                val s1 = listOf(3, 6)[rng.nextInt(2)]
-                val s2 = if (s1 == 3) 4 else 8
+                // Independent Gaussian Variance Addition: Var(X + Y) = sigma_1^2 + sigma_2^2 (9 Pythagorean triples)
+                val triples = listOf(
+                    3 to 4, 6 to 8, 5 to 12, 8 to 15, 9 to 12,
+                    12 to 16, 15 to 20, 7 to 24, 10 to 24
+                )
+                val (s1, s2) = triples[rng.nextInt(triples.size)]
                 val sTotal = sqrt((s1 * s1 + s2 * s2).toDouble())
                 PracticeProblem(
                     id = "res_pr1_var_${s1}_$s2",
@@ -308,9 +311,12 @@ object ResearchEngineeringProblemGenerator {
                 )
             }
             2 -> {
-                // Gaussian Sensor Fusion Variance: 1/var_fused = 1/v1 + 1/v2
-                val v1 = listOf(6, 12)[rng.nextInt(2)]
-                val v2 = if (v1 == 6) 3 else 4
+                // Gaussian Sensor Fusion Variance: 1/var_fused = 1/v1 + 1/v2 (8 clean integer harmonic pairs)
+                val pairs = listOf(
+                    6 to 3, 12 to 4, 15 to 10, 20 to 5,
+                    12 to 6, 18 to 9, 24 to 8, 30 to 6
+                )
+                val (v1, v2) = pairs[rng.nextInt(pairs.size)]
                 val vFused = (v1 * v2).toDouble() / (v1 + v2).toDouble()
                 PracticeProblem(
                     id = "res_pr2_gfuse_${v1}_$v2",
@@ -334,8 +340,8 @@ object ResearchEngineeringProblemGenerator {
                 )
             }
             3 -> {
-                // Shannon Information Entropy for uniform discrete distribution over 2^k states: H = log_2(2^k) = k bits
-                val k = rng.nextInt(2, 7)
+                // Shannon Information Entropy for uniform discrete distribution over 2^k states: H = log_2(2^k) = k bits (8 distinct values)
+                val k = rng.nextInt(2, 10)
                 val nStates = 1 shl k
                 PracticeProblem(
                     id = "res_pr3_ent_$k",
@@ -359,18 +365,21 @@ object ResearchEngineeringProblemGenerator {
                 )
             }
             else -> {
-                // Exact Bayes' Theorem for Obstacle Detector (False Positive Trap!)
-                // Prior P(Obs) = 0.2, Sensitivity P(+|Obs) = 0.9, False Alarm P(+|~Obs) = 0.1 -> P(Obs|+) = 0.18 / (0.18 + 0.08) = 18/26 = 0.692
-                // Choose exact clean ratios: Prior=0.25, Sens=0.80, FPR=0.20 => TP=0.20, FP=0.15 => P=0.20/0.35 = 4/7; even cleaner:
-                // Prior=0.2, Sens=0.8, FPR=0.2 => TP=0.16, FP=0.16 => P=0.50!
-                val prior = listOf(0.2, 0.25)[rng.nextInt(2)]
-                val sens = 0.8
-                val fpr = if (prior == 0.2) 0.2 else 0.2
+                // Exact Bayes' Theorem for Obstacle Detector (False Positive Trap!) - 6 clean distinct triples
+                val cases = listOf(
+                    Triple(0.20, 0.80, 0.20),
+                    Triple(0.25, 0.80, 0.20),
+                    Triple(0.10, 0.90, 0.10),
+                    Triple(0.20, 0.90, 0.10),
+                    Triple(0.30, 0.80, 0.15),
+                    Triple(0.40, 0.75, 0.25)
+                )
+                val (prior, sens, fpr) = cases[rng.nextInt(cases.size)]
                 val tp = prior * sens
                 val fp = (1.0 - prior) * fpr
                 val post = round2(tp / (tp + fp))
                 PracticeProblem(
-                    id = "res_pr4_bayes_${(prior * 100).toInt()}",
+                    id = "res_pr4_bayes_${(prior * 100).toInt()}_${(sens * 100).toInt()}_${(fpr * 100).toInt()}",
                     nodeId = nodeId,
                     topicLabel = "Riset 3 · Lv 4 Master (Teorema Bayes Detektor)",
                     question = "Di jalan raya, peluang rintangan nyata P(R) = $prior. Detektor LiDAR punya akurasi deteksi P(+|R) = $sens dan false alarm P(+|~R) = $fpr. Jika alarm menyala (+), berapa peluang posterior P(R|+) bahwa rintangan benar-benar ada? (tulis desimal 2 angka, mis. 0.50)",
@@ -453,8 +462,8 @@ object ResearchEngineeringProblemGenerator {
                 )
             }
             3 -> {
-                // Stability bound of Gradient Descent for L-smooth convex function: alpha_max = 2 / L
-                val L = listOf(4, 5, 8, 10, 20)[rng.nextInt(5)]
+                // Stability bound of Gradient Descent for L-smooth convex function: alpha_max = 2 / L (8 clean values)
+                val L = listOf(2, 4, 5, 8, 10, 16, 20, 25)[rng.nextInt(8)]
                 val alphaMax = 2.0 / L
                 PracticeProblem(
                     id = "res_opt3_lip_$L",
@@ -564,8 +573,7 @@ object ResearchEngineeringProblemGenerator {
             3 -> {
                 // Gravity compensation torque for pendulum arm: tau_g = m * g * L * sin(30 deg)
                 val m = rng.nextInt(2, 8)
-                val L = rng.nextInt(2, 6) // 0.5*m*10*L = 5*m*L -> clean integer
-                val tauG = m * 10.0 * (L / 2.0) * 0.5 // wait: center of mass at L, sin(30)=0.5 => m*g*L*0.5 = 5*m*L
+                val L = rng.nextInt(2, 6)
                 val ans = 5.0 * m * L
                 PracticeProblem(
                     id = "res_lag3_grav_${m}_$L",
@@ -589,11 +597,7 @@ object ResearchEngineeringProblemGenerator {
             }
             else -> {
                 // Atwood machine acceleration via Euler-Lagrange: a = g * (m2 - m1) / (m1 + m2)
-                val m1 = rng.nextInt(2, 6)
-                val m2 = m1 + rng.nextInt(1, 5) * 2
-                val sum = m1 + m2
-                // Choose m1, m2 so 10*(m2-m1)/(m1+m2) is clean: pick m1=3, m2=7 (sum=10) or m1=2, m2=3 (sum=5)
-                val pairs = listOf(2 to 3, 3 to 7, 1 to 4, 4 to 6, 3 to 5)
+                val pairs = listOf(2 to 3, 3 to 7, 1 to 4, 4 to 6, 3 to 5, 2 to 8, 1 to 9)
                 val (a1, a2) = pairs[rng.nextInt(pairs.size)]
                 val acc = 10.0 * (a2 - a1) / (a1 + a2).toDouble()
                 PracticeProblem(
@@ -677,11 +681,11 @@ object ResearchEngineeringProblemGenerator {
                 )
             }
             3 -> {
-                // Depth of Focus in Lithography: DOF = k2 * lambda / NA^2 (notice NA squared!)
+                // Depth of Focus in Lithography: DOF = k2 * lambda / NA^2 (notice NA squared!) - 8 distinct values
                 val k2 = 0.5
                 val na = 0.5
-                val lambda = listOf(14, 16, 20, 24)[rng.nextInt(4)]
-                val dof = k2 * lambda / (na * na) // = 2 * lambda
+                val lambda = listOf(12, 14, 16, 18, 20, 22, 24, 28)[rng.nextInt(8)]
+                val dof = k2 * lambda / (na * na)
                 PracticeProblem(
                     id = "res_em3_dof_$lambda",
                     nodeId = nodeId,
@@ -841,7 +845,7 @@ object ResearchEngineeringProblemGenerator {
     private fun genEmbeddedCpp(rng: Random, nodeId: String, lvl: Int): PracticeProblem {
         return when (lvl) {
             1 -> {
-                val freq = listOf(50, 100, 200, 250, 500)[rng.nextInt(5)]
+                val freq = listOf(20, 25, 40, 50, 100, 200, 250, 500, 1000)[rng.nextInt(9)]
                 val periodMs = 1000.0 / freq
                 PracticeProblem(
                     id = "res_emb1_rtos_$freq",
@@ -889,8 +893,8 @@ object ResearchEngineeringProblemGenerator {
                 )
             }
             3 -> {
-                // 10-bit / 12-bit ADC quantization levels (2^N) & step size
-                val bits = listOf(8, 10, 12)[rng.nextInt(3)]
+                // N-bit ADC quantization levels (2^N) - 7 distinct resolutions
+                val bits = listOf(6, 7, 8, 9, 10, 11, 12)[rng.nextInt(7)]
                 val levels = 1 shl bits
                 PracticeProblem(
                     id = "res_emb3_adc_$bits",
@@ -943,14 +947,12 @@ object ResearchEngineeringProblemGenerator {
     private fun genControlKalman(rng: Random, nodeId: String, lvl: Int): PracticeProblem {
         return when (lvl) {
             1 -> {
-                // 1D Kalman Gain K = P / (P + R)
-                val p = listOf(3, 6, 8, 9)[rng.nextInt(4)]
-                val r = when (p) {
-                    3 -> 1 // K = 0.75
-                    6 -> 4 // K = 0.60
-                    8 -> 2 // K = 0.80
-                    else -> 1 // K = 0.90
-                }
+                // 1D Kalman Gain K = P / (P + R) - 8 clean distinct (P, R) pairs
+                val pairs = listOf(
+                    3 to 1, 6 to 4, 8 to 2, 9 to 1,
+                    1 to 3, 2 to 3, 4 to 1, 7 to 3
+                )
+                val (p, r) = pairs[rng.nextInt(pairs.size)]
                 val k = round2(p.toDouble() / (p + r).toDouble())
                 PracticeProblem(
                     id = "res_kf1_gain_${p}_$r",
@@ -1059,7 +1061,7 @@ object ResearchEngineeringProblemGenerator {
     private fun genCudaGpu(rng: Random, nodeId: String, lvl: Int): PracticeProblem {
         return when (lvl) {
             1 -> {
-                val threads = listOf(100, 128, 150, 200, 256, 300)[rng.nextInt(6)]
+                val threads = listOf(64, 96, 100, 128, 150, 192, 200, 256, 300, 384)[rng.nextInt(10)]
                 val warps = ceil(threads / 32.0).toInt()
                 PracticeProblem(
                     id = "res_cu1_warp_$threads",
@@ -1218,13 +1220,8 @@ object ResearchEngineeringProblemGenerator {
                 )
             }
             3 -> {
-                // IoU (Intersection over Union) for Object Detection
-                val inter = listOf(30, 40, 60)[rng.nextInt(3)]
-                val areaA = 100
-                val areaB = 100
-                val union = areaA + areaB - inter
-                // Pick clean union: inter=40 => union=160 => IoU=0.25; inter=50 => union=150 => 0.33; inter=75 => union=125 => 0.60!
-                val cleanInter = listOf(40, 75, 80)[rng.nextInt(3)] // union=160 (0.25), 125 (0.60), 120 (0.67)
+                // IoU (Intersection over Union) for Object Detection - 7 clean distinct values
+                val cleanInter = listOf(20, 40, 50, 60, 75, 80, 90)[rng.nextInt(7)]
                 val cleanUnion = 200 - cleanInter
                 val iou = round2(cleanInter.toDouble() / cleanUnion.toDouble())
                 PracticeProblem(
@@ -1387,8 +1384,8 @@ object ResearchEngineeringProblemGenerator {
     private fun genDeepLearning3D(rng: Random, nodeId: String, lvl: Int): PracticeProblem {
         return when (lvl) {
             1 -> {
-                // Conv2D output size floor((W - K + 2P) / S) + 1
-                val W = listOf(32, 64, 128)[rng.nextInt(3)]
+                // Conv2D output size floor((W - K + 2P) / S) + 1 (10 distinct combinations)
+                val W = listOf(16, 32, 48, 64, 128)[rng.nextInt(5)]
                 val K = 3
                 val P = 1
                 val S = listOf(1, 2)[rng.nextInt(2)]
@@ -1415,8 +1412,8 @@ object ResearchEngineeringProblemGenerator {
                 )
             }
             2 -> {
-                // Transformer Scaled Dot-Product Attention scaling factor sqrt(d_k)
-                val sqrtDk = listOf(4, 6, 8, 12)[rng.nextInt(4)]
+                // Transformer Scaled Dot-Product Attention scaling factor sqrt(d_k) (8 distinct head dims)
+                val sqrtDk = listOf(4, 5, 6, 8, 9, 10, 12, 16)[rng.nextInt(8)]
                 val dk = sqrtDk * sqrtDk
                 PracticeProblem(
                     id = "res_dl2_attn_$dk",
@@ -1439,8 +1436,8 @@ object ResearchEngineeringProblemGenerator {
                 )
             }
             3 -> {
-                // Vision Transformer (ViT) token count: (H/P) * (W/P) + 1 CLS token
-                val img = listOf(64, 128, 224)[rng.nextInt(3)]
+                // Vision Transformer (ViT) token count: (H/P) * (W/P) + 1 CLS token (7 distinct image sizes)
+                val img = listOf(64, 96, 128, 160, 192, 224, 256)[rng.nextInt(7)]
                 val patch = 16
                 val patches = (img / patch) * (img / patch)
                 val totalTokens = patches + 1
@@ -1550,27 +1547,39 @@ object ResearchEngineeringProblemGenerator {
             }
             3 -> {
                 // PPO Clipped surrogate ratio r_t = pi_new / pi_old clipped to [1 - eps, 1 + eps]
-                val eps = 0.2
-                val pOld = 0.2
-                val pNew = listOf(0.30, 0.36, 0.40)[rng.nextInt(3)] // ratio 1.5, 1.8, 2.0 > 1.2 -> clipped to 1.2!
-                val clipped = 1.0 + eps
+                // 8 distinct cases covering lower-clip, unclipped interior, and upper-clip!
+                val cases = listOf(
+                    Triple(0.20, 0.30, 0.20), // raw=1.50 -> 1.20
+                    Triple(0.20, 0.22, 0.20), // raw=1.10 -> 1.10
+                    Triple(0.20, 0.18, 0.20), // raw=0.90 -> 0.90
+                    Triple(0.20, 0.10, 0.20), // raw=0.50 -> 0.80
+                    Triple(0.25, 0.40, 0.10), // raw=1.60 -> 1.10
+                    Triple(0.25, 0.20, 0.10), // raw=0.80 -> 0.90
+                    Triple(0.40, 0.50, 0.30), // raw=1.25 -> 1.25
+                    Triple(0.40, 0.60, 0.25)  // raw=1.50 -> 1.25
+                )
+                val (pOld, pNew, eps) = cases[rng.nextInt(cases.size)]
+                val rawRatio = round2(pNew / pOld)
+                val lo = round2(1.0 - eps)
+                val hi = round2(1.0 + eps)
+                val clipped = rawRatio.coerceIn(lo, hi)
                 PracticeProblem(
-                    id = "res_rl3_ppo_${(pNew * 100).toInt()}",
+                    id = "res_rl3_ppo_${(pOld * 100).toInt()}_${(pNew * 100).toInt()}_${(eps * 100).toInt()}",
                     nodeId = nodeId,
                     topicLabel = "Riset 14 · Lv 3 PPO Trust-Region Clipping",
-                    question = "Di PPO (standar NVIDIA Isaac Lab untuk robot berjalan), pi_old(a|s) = $pOld, pi_new(a|s) = $pNew, dan batas clip epsilon = 0.2. Berapa nilai rasio terklip clip(pi_new/pi_old, 1 - eps, 1 + eps)?",
+                    question = "Di PPO (standar NVIDIA Isaac Lab untuk robot berjalan), pi_old(a|s) = $pOld, pi_new(a|s) = $pNew, dan batas clip epsilon = $eps. Berapa nilai rasio terklip clip(pi_new/pi_old, 1 - eps, 1 + eps)?",
                     expectedNumericAnswer = clipped,
-                    firstPrincipleIntro = "Kenapa PPO sangat stabil melatih robot humanoid? Karena rasio kebijakan r_t = pi_new / pi_old dipotong di [1 - eps, 1 + eps] = [0.8, 1.2] sehingga update satu iterasi tidak pernah merusak kebijakan yang sudah bagus!",
+                    firstPrincipleIntro = "Kenapa PPO sangat stabil melatih robot humanoid? Karena rasio kebijakan r_t = pi_new / pi_old dipotong di [1 - eps, 1 + eps] = [$lo, $hi] sehingga update satu iterasi tidak pernah merusak kebijakan yang sudah bagus!",
                     solutionSteps = listOf(
-                        "Langkah 1: Hitung Rasio Mentah\nr_t = $pNew / $pOld = ${round2(pNew / pOld)}.",
-                        "Langkah 2: Potong ke Rentang [0.8, 1.2]\nKarena ${round2(pNew / pOld)} > 1.2, nilai terklip adalah 1.2."
+                        "Langkah 1: Hitung Rasio Mentah\nr_t = $pNew / $pOld = $rawRatio.",
+                        "Langkah 2: Potong ke Rentang [$lo, $hi]\nNilai clip($rawRatio, $lo, $hi) = $clipped."
                     ),
                     hints = listOf(
-                        "Hint 1 (Prinsip): PPO membatasi rasio probabilitas agar tidak keluar dari [1 - eps, 1 + eps].",
-                        "Hint 2 (Langkah Pertama): Hitung pi_new / pi_old lalu cek apakah melewati batas atas 1 + 0.2 = 1.2.",
-                        "Hint 3 (Validasi): Nilai akhir tidak boleh lebih besar dari 1.2."
+                        "Hint 1 (Prinsip): PPO membatasi rasio probabilitas agar tetap berada di dalam [$lo, $hi].",
+                        "Hint 2 (Langkah Pertama): Hitung pi_new / pi_old lalu cek apakah di bawah $lo, di antara [$lo, $hi], atau di atas $hi.",
+                        "Hint 3 (Validasi): Nilai akhir wajib berada pada rentang [$lo, $hi]."
                     ),
-                    oralEnglishHint = "Compute pi_new / pi_old and clamp it to the PPO trust-region upper bound 1 + epsilon = 1.2.",
+                    oralEnglishHint = "Compute pi_new / pi_old and clamp it into the PPO trust-region interval [1 - epsilon, 1 + epsilon].",
                     examTag = "PPO · NVIDIA Isaac Lab · Sim-to-Real"
                 )
             }
@@ -1681,10 +1690,10 @@ object ResearchEngineeringProblemGenerator {
                 )
             }
             else -> {
-                // Multi-sensor N-out-of-M redundancy: triple-modular sensor failure rate p^3 -> 1 - p^3
-                val pFail = listOf(0.1, 0.2)[rng.nextInt(2)]
-                val allFail = round2(pFail.pow(3) * 1000.0) / 1000.0
-                val pSafe = 1.0 - pFail.pow(3)
+                // Multi-sensor N-out-of-M redundancy: triple-modular sensor failure rate p^3 -> 1 - p^3 (5 clean values)
+                val pFail = listOf(0.1, 0.2, 0.3, 0.4, 0.5)[rng.nextInt(5)]
+                val allFail = round(pFail.pow(3) * 1000.0) / 1000.0
+                val pSafe = round((1.0 - allFail) * 1000.0) / 1000.0
                 PracticeProblem(
                     id = "res_sf4_tmr_${(pFail * 10).toInt()}",
                     nodeId = nodeId,
@@ -1737,13 +1746,17 @@ object ResearchEngineeringProblemGenerator {
                 )
             }
             2 -> {
-                // Precision & Recall -> F1 Score = 2PR / (P + R)
+                // Precision & Recall -> F1 Score = 2PR / (P + R) (8 clean distinct triples)
                 val (p, r, f1) = listOf(
                     Triple(0.6, 0.6, 0.6),
                     Triple(0.8, 0.8, 0.8),
                     Triple(0.6, 0.3, 0.4),
-                    Triple(0.9, 0.6, 0.72)
-                )[rng.nextInt(4)]
+                    Triple(0.9, 0.6, 0.72),
+                    Triple(0.5, 0.5, 0.5),
+                    Triple(0.7, 0.7, 0.7),
+                    Triple(0.8, 0.2, 0.32),
+                    Triple(0.9, 0.9, 0.9)
+                )[rng.nextInt(8)]
                 PracticeProblem(
                     id = "res_rp2_f1_${(p * 10).toInt()}_${(r * 10).toInt()}",
                     nodeId = nodeId,
