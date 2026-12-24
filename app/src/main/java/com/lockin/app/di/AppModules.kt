@@ -11,6 +11,7 @@ import com.lockin.app.service.GeminiAiCoach
 import com.lockin.app.service.GitHubSyncManager
 import com.lockin.app.service.OralAudioRecorder
 import com.lockin.app.service.PdfAndDocumentManager
+import com.lockin.app.service.PronunciationTtsSpeaker
 import com.lockin.app.service.ScholarshipFeedUpdater
 import com.lockin.app.ui.MainViewModel
 import kotlinx.serialization.json.Json
@@ -49,11 +50,12 @@ val appModule = module {
     single { PdfAndDocumentManager(androidContext(), get()) }
     single { OralAudioRecorder(androidContext()) }
     single { EnglishSpeechTranscriber(androidContext()) }
+    single { PronunciationTtsSpeaker(androidContext()) }
     single { GitHubSyncManager(get(), get()) }
     single { ScholarshipFeedUpdater(get(), get()) }
     single { CloudAccountBackupManager(androidContext(), get(), get(), get()) }
     single { AppUpdateManager(androidContext(), get(), get(), get(), get(), get()) }
     single { GeminiAiCoach(get(), get()) }
 
-    viewModel { MainViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { MainViewModel(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
 }

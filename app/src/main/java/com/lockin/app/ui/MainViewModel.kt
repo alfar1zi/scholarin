@@ -50,6 +50,12 @@ import com.lockin.app.domain.RecursiveLearnerProfile
 import android.app.AlarmManager
 import android.os.Build
 import com.lockin.app.domain.ExternalStudySummary
+import com.lockin.app.domain.LiveAlignmentResult
+import com.lockin.app.domain.PronunciationDnaState
+import com.lockin.app.domain.PronunciationSentence
+import com.lockin.app.domain.PronunciationSentenceResult
+import com.lockin.app.domain.PronunciationStudioEngine
+import com.lockin.app.domain.PronunciationTrack
 import com.lockin.app.domain.SpeakingEvaluationEngine
 import com.lockin.app.domain.SpeakingFullAudit
 import com.lockin.app.domain.StemMicroCheckpoint
@@ -78,9 +84,11 @@ import com.lockin.app.service.InstalledAppInfo
 import com.lockin.app.service.OralAudioRecorder
 import com.lockin.app.service.OralMeterState
 import com.lockin.app.service.PdfAndDocumentManager
+import com.lockin.app.service.PronunciationTtsSpeaker
 import com.lockin.app.service.ScheduleAlarmScheduler
 import com.lockin.app.service.ScholarshipFeedUpdater
 import com.lockin.app.service.SpeechTranscriptState
+import com.lockin.app.service.TtsSpeakerState
 import com.lockin.app.service.UsageStatsQuotaTracker
 import com.lockin.app.widget.ScholarinWidgetUpdater
 import kotlinx.coroutines.Dispatchers
@@ -178,6 +186,7 @@ data class MainUiState(
     val permissions: BlockerPermissionStatus = BlockerPermissionStatus(),
     val studyBank: StudyBankSnapshot = StudyBankEngine.snapshotForToday(LockInSettings()),
     val externalStudy: ExternalStudySummary = ExternalStudySummary(0, 0, emptyList(), ""),
+    val pronunciationDna: PronunciationDnaState = PronunciationDnaState(),
     val isBusySyncing: Boolean = false,
     val statusMessage: String? = null
 )
@@ -210,6 +219,7 @@ class MainViewModel(
     val pdfManager: PdfAndDocumentManager,
     private val audioRecorder: OralAudioRecorder,
     private val speechTranscriber: EnglishSpeechTranscriber,
+    private val ttsSpeaker: PronunciationTtsSpeaker,
     private val githubSync: GitHubSyncManager,
     private val feedUpdater: ScholarshipFeedUpdater,
     private val backupManager: CloudAccountBackupManager,
@@ -219,6 +229,7 @@ class MainViewModel(
 ) : ViewModel() {
 
     val speechTranscript: StateFlow<SpeechTranscriptState> = speechTranscriber.state
+    val ttsState: StateFlow<TtsSpeakerState> = ttsSpeaker.state
     val oralMeterFlow: StateFlow<OralMeterState> = audioRecorder.meter
 
     private val _lastSpeakingAudit = MutableStateFlow<SpeakingFullAudit?>(null)
@@ -604,6 +615,11 @@ class MainViewModel(
             permissions = perms,
             studyBank = StudyBankEngine.snapshotForToday(core.settings, wibTodayDate.toString()),
             externalStudy = extStudy,
+            pronunciationDna = runCatching {
+                val raw = core.settings.pronunciationDnaJson
+                if (raw.isBlank() || raw == "{}") PronunciationDnaState()
+                else json.decodeFromString<PronunciationDnaState>(raw)
+            }.getOrDefault(PronunciationDnaState()),
             isBusySyncing = syncing,
             statusMessage = msg
         )
@@ -1788,12 +1804,66 @@ class MainViewModel(
         }
     }
 
-    fun startEnglishTranscript() {
+    fun startEnglishTranscript(biasingWords: List<String> = emptyList()) {
         if (oralMeterFlow.value.isRecording) {
             statusMsgFlow.value = "Selesaikan rekaman audio dulu sebelum mengaktifkan Transkrip ASR agar mikrofon tidak bentrok."
             return
         }
-        speechTranscriber.startListening()
+        ttsSpeaker.stop()
+        speechTranscriber.startListening(biasingWords)
+    }
+
+    fun speakPronunciationModel(text: String, slow: Boolean) {
+        speechTranscriber.stopListening()
+        if (oralMeterFlow.value.isRecording) return
+        ttsSpeaker.speak(text, rate = if (slow) 0.74f else 0.98f)
+    }
+
+    fun stopPronunciationModel() {
+        ttsSpeaker.stop()
+    }
+
+    fun recordPronunciationAttempt(
+        sentence: PronunciationSentence,
+        alignment: LiveAlignmentResult,
+        result: PronunciationSentenceResult
+    ) {
+        val currentDna = uiState.value.pronunciationDna
+        val nextDna = PronunciationStudioEngine.mergeAttemptIntoDna(
+            current = currentDna,
+            sentence = sentence,
+            alignment = alignment,
+            result = result
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                prefs.savePronunciationDnaJson(json.encodeToString(nextDna))
+            }
+            val targetNode = if (sentence.track == PronunciationTrack.ORAL_MATH) "eng_oral_math" else "eng_interview_academic"
+            db.masteryDao().addMinutes(targetNode, 2)
+            if (result.passed) {
+                val granted = prefs.creditStudyBankFromQuickQuiz()
+                val now = System.currentTimeMillis()
+                db.focusSessionDao().insert(
+                    FocusSessionEntity(
+                        id = "pron_${UUID.randomUUID().toString().take(8)}",
+                        startedAtEpoch = now - 90_000L,
+                        endedAtEpoch = now,
+                        durationSeconds = 90,
+                        category = "ENGLISH",
+                        linkedId = targetNode,
+                        linkedTitle = "Latihan Ucap: ${sentence.stepTag}",
+                        mode = "PRONUNCIATION",
+                        completed = true
+                    )
+                )
+                ScholarinWidgetUpdater.refreshAll(context)
+                val bonus = if (granted >= 60) " (+${granted / 60}m Dompet Sosmed)" else ""
+                statusMsgFlow.value = "Pengucapan lulus ${result.overallScore}%!$bonus"
+            } else {
+                statusMsgFlow.value = "Pengucapan ${result.overallScore}%: ketuk kata merah/oranye untuk dengar 0.75x & ulangi."
+            }
+        }
     }
 
     fun stopEnglishTranscript() {
@@ -1809,6 +1879,7 @@ class MainViewModel(
     }
 
     fun startOralRecording(): String? {
+        ttsSpeaker.stop()
         speechTranscriber.stopListening()
         return runCatching { audioRecorder.startRecording() }
             .onFailure { statusMsgFlow.value = it.message ?: "Izin mikrofon diperlukan untuk Speaking Lab." }
@@ -2003,11 +2074,13 @@ class MainViewModel(
             nowEpoch = System.currentTimeMillis(),
             sessions = sessions,
             attempts = snap.practiceAttempts,
-            oralRecordings = snap.oralRecordings
+            oralRecordings = snap.oralRecordings,
+            externalStudyMinutesToday = snap.externalStudy.totalCreditedMinutes
         )
     }
 
     override fun onCleared() {
+        ttsSpeaker.shutdown()
         audioRecorder.stopPlayback()
         speechTranscriber.stopListening()
         if (audioRecorder.meter.value.isRecording) {

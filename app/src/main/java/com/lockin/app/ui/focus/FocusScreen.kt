@@ -56,8 +56,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lockin.app.domain.BlockSummaryRepository
+import com.lockin.app.domain.PronunciationTrack
 import com.lockin.app.domain.UserBlockNote
 import com.lockin.app.ui.components.BlockSummaryDialog
+import com.lockin.app.ui.components.PronunciationStudioPanel
 import com.lockin.app.ui.components.QuietChip
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -177,9 +179,11 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
     var showSpeakingAuditSheet by remember { mutableStateOf(false) }
     var inspectedRecording by remember { mutableStateOf<OralDrillRecordingEntity?>(null) }
     val transcriptState by vm.speechTranscript.collectAsStateWithLifecycle()
+    val ttsState by vm.ttsState.collectAsStateWithLifecycle()
     val lastSpeakingAudit by vm.lastSpeakingAudit.collectAsStateWithLifecycle()
     val isRecording = oralMeter.isRecording
     var playingId by remember { mutableStateOf<String?>(null) }
+    var speakingStudioLane by rememberSaveable { mutableIntStateOf(0) } // 0 = Latihan Ucap & Pola, 1 = Langsung Speaking
 
     // Practice Quiz state (strictly gated by earned block & 4-level mastery ladder)
     var quizNodeId by rememberSaveable { mutableStateOf("ADAPTIVE") }
@@ -655,13 +659,69 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                 }
             }
         } else if (selectedTab == 1) {
-            // TAB 1: SPEAKING STUDIO WITH PATTERN-FIRST CHUNKED DRILLS & FULL SPEECH INTEGRATION
+            // TAB 1: DUAL-LANE SPEAKING STUDIO
+            // Lane 0: Latihan Ucap, Pola & Vocab (Real-Time Gray/Green/Orange/Red Karaoke + TTS 0.75x/1.0x)
+            // Lane 1: Langsung Speaking (Free Speech + WAV Acoustic DSP 8-Faktor + Chunk Mode)
+            item {
+                SegmentedPillBar(
+                    options = listOf("Ucap & Pola", "Langsung Speaking"),
+                    selectedIndex = speakingStudioLane,
+                    onSelect = { nextLane ->
+                        if (nextLane != speakingStudioLane) {
+                            vm.stopPronunciationModel()
+                            vm.stopEnglishTranscript()
+                            vm.clearEnglishTranscript()
+                            speakingStudioLane = nextLane
+                        }
+                    }
+                )
+            }
+
+            if (speakingStudioLane == 0) {
+                item {
+                    PronunciationStudioPanel(
+                        dna = state.pronunciationDna,
+                        transcriptState = transcriptState,
+                        ttsState = ttsState,
+                        symbolMode = state.settings.mathSymbolMode,
+                        onSpeakText = { text, slow -> vm.speakPronunciationModel(text, slow) },
+                        onStopSpeak = { vm.stopPronunciationModel() },
+                        onStartListening = { biasing ->
+                            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                            if (granted) vm.startEnglishTranscript(biasing)
+                            else asrMicPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        },
+                        onStopListening = { vm.stopEnglishTranscript() },
+                        onClearTranscript = { vm.clearEnglishTranscript() },
+                        onAttemptCompleted = { sent, align, res ->
+                            vm.recordPronunciationAttempt(sent, align, res)
+                        },
+                        onBridgeToDirectSpeaking = { fromTrack ->
+                            vm.stopPronunciationModel()
+                            vm.stopEnglishTranscript()
+                            vm.clearEnglishTranscript()
+                            oralMode = when (fromTrack) {
+                                PronunciationTrack.ORAL_MATH -> 0
+                                PronunciationTrack.IELTS_P1, PronunciationTrack.IELTS_P2 -> 1
+                                PronunciationTrack.IELTS_P3_INTERVIEW -> 2
+                                PronunciationTrack.TROUBLE_REVIEW -> 0
+                            }
+                            speakingStudioLane = 1
+                            vm.notifyMessage("Siap! Sekarang coba terapkan pola yang baru dilatih di Langsung Speaking.")
+                        }
+                    )
+                }
+            } else {
+            // LANE 1: DIRECT SPEAKING STUDIO WITH PATTERN-FIRST CHUNKED DRILLS & FULL SPEECH INTEGRATION
             item {
                 val spTrackKey = PatternLearningEngine.speakingTrackKeyForUi(
                     oralMode = oralMode,
                     ieltsPart = if (oralMode == 1) currentIeltsSpeaking.part else null
                 )
                 val spReadyFull = state.patternProfile.readyForFullSpeakingTrack[spTrackKey] == true
+                val activeTroubleChips = remember(state.pronunciationDna) {
+                    state.pronunciationDna.activeTroubleWords(4)
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     QuietSubTabRow(
                         options = listOf("Oral STEM", "IELTS", "Interview"),
@@ -686,6 +746,22 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                             lastSpeakingChunkEval = null
                         }
                     )
+                    if (activeTroubleChips.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Pengingat ucap:", style = MaterialTheme.typography.labelSmall, color = LockInColors.Muted)
+                            activeTroubleChips.forEach { tw ->
+                                QuietChip(
+                                    label = "${tw.word} (${tw.phoneticGuide})",
+                                    active = false,
+                                    onClick = { vm.speakPronunciationModel(tw.word, slow = true) }
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -992,6 +1068,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                         }
                     }
                 }
+            }
             }
         } else if (selectedTab == 2) {
             // TAB 2: MINIMALIST PROBLEM STUDIO (Topic Picker, Hints & Step Solutions in clean sheets)

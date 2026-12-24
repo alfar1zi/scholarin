@@ -75,7 +75,8 @@ data class LockInSettings(
     val pendingUpdateApkPath: String = "",
     val geminiApiKey: String = "",
     val mathSymbolMode: Boolean = true,
-    val blockNotesJson: String = "{}"
+    val blockNotesJson: String = "{}",
+    val pronunciationDnaJson: String = "{}"
 )
 
 class LockInPreferences(private val context: Context) {
@@ -138,6 +139,7 @@ class LockInPreferences(private val context: Context) {
         val GEMINI_API_KEY = stringPreferencesKey("gemini_api_key")
         val MATH_SYMBOL_MODE = booleanPreferencesKey("math_symbol_mode")
         val BLOCK_NOTES_JSON = stringPreferencesKey("block_notes_json")
+        val PRONUNCIATION_DNA_JSON = stringPreferencesKey("pronunciation_dna_json")
     }
 
     val settingsFlow: Flow<LockInSettings> = context.lockInDataStore.data.map { prefs ->
@@ -199,7 +201,8 @@ class LockInPreferences(private val context: Context) {
             pendingUpdateApkPath = prefs[Keys.PENDING_UPDATE_APK_PATH] ?: "",
             geminiApiKey = prefs[Keys.GEMINI_API_KEY] ?: "",
             mathSymbolMode = prefs[Keys.MATH_SYMBOL_MODE] ?: true,
-            blockNotesJson = prefs[Keys.BLOCK_NOTES_JSON] ?: "{}"
+            blockNotesJson = prefs[Keys.BLOCK_NOTES_JSON] ?: "{}",
+            pronunciationDnaJson = prefs[Keys.PRONUNCIATION_DNA_JSON] ?: "{}"
         )
     }
 
@@ -437,6 +440,12 @@ class LockInPreferences(private val context: Context) {
         }
     }
 
+    suspend fun savePronunciationDnaJson(dnaJson: String) {
+        context.lockInDataStore.edit {
+            it[Keys.PRONUNCIATION_DNA_JSON] = dnaJson
+        }
+    }
+
     suspend fun saveGitHubSync(
         username: String,
         token: String,
@@ -520,6 +529,9 @@ class LockInPreferences(private val context: Context) {
             it[Keys.MATH_SYMBOL_MODE] = snapshot.mathSymbolMode
             if (snapshot.blockNotesJson.isNotBlank() && snapshot.blockNotesJson != "{}") {
                 it[Keys.BLOCK_NOTES_JSON] = snapshot.blockNotesJson
+            }
+            if (snapshot.pronunciationDnaJson.isNotBlank() && snapshot.pronunciationDnaJson != "{}") {
+                it[Keys.PRONUNCIATION_DNA_JSON] = snapshot.pronunciationDnaJson
             }
         }
     }

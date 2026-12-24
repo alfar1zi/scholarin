@@ -2,6 +2,7 @@ package com.lockin.app.service
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -17,8 +18,14 @@ data class SpeechTranscriptState(
     val isAvailable: Boolean = true,
     val livePartialText: String = "",
     val finalTranscript: String = "",
+    val nBestHypotheses: List<String> = emptyList(),
+    val confidenceScores: List<Float> = emptyList(),
+    val liveRmsDb: Float = -2f,
     val statusNote: String = ""
-)
+) {
+    val combinedLiveText: String
+        get() = listOf(finalTranscript, livePartialText).filter { it.isNotBlank() }.joinToString(" ")
+}
 
 /**
  * Lifecycle-safe continuous-listening wrapper over Android on-device SpeechRecognizer (en-US).
@@ -35,13 +42,14 @@ class EnglishSpeechTranscriber(private val context: Context) {
     private var silentRearmCount = 0
     private val maxSilentRearms = 6
     private var restartRunnable: Runnable? = null
+    @Volatile private var activeBiasingWords: List<String> = emptyList()
 
     private val _state = MutableStateFlow(
         SpeechTranscriptState(isAvailable = SpeechRecognizer.isRecognitionAvailable(context))
     )
     val state: StateFlow<SpeechTranscriptState> = _state.asStateFlow()
 
-    fun startListening() {
+    fun startListening(biasingWords: List<String> = emptyList()) {
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
             _state.value = _state.value.copy(
                 isListening = false,
@@ -50,6 +58,7 @@ class EnglishSpeechTranscriber(private val context: Context) {
             )
             return
         }
+        activeBiasingWords = biasingWords.filter { it.isNotBlank() }.distinct().take(40)
         wantContinuousListening = true
         busyRetryCount = 0
         launchSession()
@@ -70,7 +79,9 @@ class EnglishSpeechTranscriber(private val context: Context) {
                     )
                 }
                 override fun onBeginningOfSpeech() {}
-                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onRmsChanged(rmsdB: Float) {
+                    _state.value = _state.value.copy(liveRmsDb = rmsdB)
+                }
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() {
                     // Keep active state if continuous mode will auto-rearm after results
@@ -131,7 +142,12 @@ class EnglishSpeechTranscriber(private val context: Context) {
                 }
                 override fun onResults(results: Bundle?) {
                     silentRearmCount = 0
-                    val best = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
+                    val hyps = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.map { it.trim() }
+                        ?.filter { it.isNotBlank() }
+                        .orEmpty()
+                    val scores = results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)?.toList().orEmpty()
+                    val best = hyps.firstOrNull().orEmpty()
                     val cur = _state.value
                     val addition = best.ifBlank { cur.livePartialText.trim() }
                     val merged = listOf(cur.finalTranscript, addition).filter { it.isNotBlank() }.joinToString(" ")
@@ -139,6 +155,8 @@ class EnglishSpeechTranscriber(private val context: Context) {
                         isListening = wantContinuousListening,
                         livePartialText = "",
                         finalTranscript = merged,
+                        nBestHypotheses = if (hyps.isNotEmpty()) hyps else cur.nBestHypotheses,
+                        confidenceScores = if (scores.isNotEmpty()) scores else cur.confidenceScores,
                         statusNote = if (wantContinuousListening) "Transkrip tertangkap · terus mendengarkan..." else if (addition.isNotBlank()) "Transkrip tertangkap." else "Tidak ada teks tertangkap."
                     )
                     if (wantContinuousListening) {
@@ -146,9 +164,16 @@ class EnglishSpeechTranscriber(private val context: Context) {
                     }
                 }
                 override fun onPartialResults(partialResults: Bundle?) {
-                    val part = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                    val hyps = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.map { it.trim() }
+                        ?.filter { it.isNotBlank() }
+                        .orEmpty()
+                    val part = hyps.firstOrNull().orEmpty()
                     if (part.isNotBlank()) {
-                        _state.value = _state.value.copy(livePartialText = part)
+                        _state.value = _state.value.copy(
+                            livePartialText = part,
+                            nBestHypotheses = if (hyps.size > 1) hyps else _state.value.nBestHypotheses
+                        )
                     }
                 }
                 override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -158,10 +183,13 @@ class EnglishSpeechTranscriber(private val context: Context) {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US")
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "en-US")
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 5000L)
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3800L)
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 15000L)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && activeBiasingWords.isNotEmpty()) {
+                    putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(activeBiasingWords))
+                }
             }
             recognizer = sr
             _state.value = _state.value.copy(isListening = true, livePartialText = "", statusNote = "Menyiapkan transkrip Inggris...")
