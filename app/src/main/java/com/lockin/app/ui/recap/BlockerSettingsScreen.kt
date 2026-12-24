@@ -139,7 +139,7 @@ fun BlockerSettingsScreen(
     var pendingStrictAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
 
     fun guardWeakeningAction(actionLabel: String, requireAlwaysWhenStrict: Boolean = false, action: () -> Unit) {
-        val mustGuard = state.settings.strictModeEnabled && (anyHardLock || requireAlwaysWhenStrict)
+        val mustGuard = state.settings.strictModeEnabled && (anyHardLock || state.settings.studyBankEnabled || requireAlwaysWhenStrict)
         if (mustGuard) {
             pendingStrictAction = actionLabel to action
         } else {
@@ -288,7 +288,17 @@ fun BlockerSettingsScreen(
                         Slider(
                             value = ratioSlider.coerceIn(2f, 10f),
                             onValueChange = { ratioSlider = it },
-                            onValueChangeFinished = { vm.setStudyBankConfig(minutesPerReward = ratioSlider.toInt()) },
+                            onValueChangeFinished = {
+                                val nextRatio = ratioSlider.toInt()
+                                if (nextRatio < s.studyBankMinutesPerReward) {
+                                    guardWeakeningAction("Turunkan Rasio Belajar (${s.studyBankMinutesPerReward}m -> ${nextRatio}m)") {
+                                        vm.setStudyBankConfig(minutesPerReward = nextRatio)
+                                    }
+                                    ratioSlider = s.studyBankMinutesPerReward.toFloat()
+                                } else {
+                                    vm.setStudyBankConfig(minutesPerReward = nextRatio)
+                                }
+                            },
                             valueRange = 2f..10f,
                             steps = 7,
                             colors = warmSageSliderColors()
@@ -301,7 +311,17 @@ fun BlockerSettingsScreen(
                         Slider(
                             value = capSlider.coerceIn(10f, 60f),
                             onValueChange = { capSlider = it },
-                            onValueChangeFinished = { vm.setStudyBankConfig(dailyCapMinutes = capSlider.toInt()) },
+                            onValueChangeFinished = {
+                                val nextCap = capSlider.toInt()
+                                if (nextCap > s.studyBankDailyCapMinutes) {
+                                    guardWeakeningAction("Naikkan Hard Cap Sosmed (${s.studyBankDailyCapMinutes}m -> ${nextCap}m)") {
+                                        vm.setStudyBankConfig(dailyCapMinutes = nextCap)
+                                    }
+                                    capSlider = s.studyBankDailyCapMinutes.toFloat()
+                                } else {
+                                    vm.setStudyBankConfig(dailyCapMinutes = nextCap)
+                                }
+                            },
                             valueRange = 10f..60f,
                             steps = 9,
                             colors = warmSageSliderColors()
@@ -314,7 +334,17 @@ fun BlockerSettingsScreen(
                         Slider(
                             value = pauseSlider.coerceIn(0f, 15f),
                             onValueChange = { pauseSlider = it },
-                            onValueChangeFinished = { vm.setStudyBankConfig(mindfulPauseSeconds = pauseSlider.toInt()) },
+                            onValueChangeFinished = {
+                                val nextPause = pauseSlider.toInt()
+                                if (nextPause < s.mindfulPauseSeconds) {
+                                    guardWeakeningAction("Kurangi Jeda Napas (${s.mindfulPauseSeconds}d -> ${nextPause}d)") {
+                                        vm.setStudyBankConfig(mindfulPauseSeconds = nextPause)
+                                    }
+                                    pauseSlider = s.mindfulPauseSeconds.toFloat()
+                                } else {
+                                    vm.setStudyBankConfig(mindfulPauseSeconds = nextPause)
+                                }
+                            },
                             valueRange = 0f..15f,
                             steps = 14,
                             colors = warmSageSliderColors()
@@ -590,7 +620,7 @@ fun BlockerSettingsScreen(
 }
 
 @Composable
-private fun StrictFrictionConfirmDialog(
+fun StrictFrictionConfirmDialog(
     actionLabel: String,
     onDismiss: () -> Unit,
     onPassed: () -> Unit

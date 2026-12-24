@@ -246,7 +246,9 @@ object AdaptiveLearningEngine {
                     )
                 }
                 "eng_academic_writing" -> {
-                    val atts = attemptsByNode[node.id].orEmpty().sortedBy { it.createdAtEpoch }
+                    val atts = attemptsByNode[node.id].orEmpty()
+                        .filter { !PatternLearningEngine.isChunkOrStageAttempt(it) }
+                        .sortedBy { it.createdAtEpoch }
                     val tr = tracePracticeNodeDetailed(nowEpoch, node, atts)
                     rawBktMap[node.id] = tr.pL
                     rawRetMap[node.id] = tr.retrievability
@@ -391,10 +393,11 @@ object AdaptiveLearningEngine {
             val spacedVerified = distinctWibDays >= 2 || timeSpanHours >= 4.0
             val hasOralDefense = oralRecordings.any {
                 !it.id.startsWith("diag_") &&
+                    it.promptType == "ORAL_MATH" &&
                     it.filePath.isNotBlank() &&
                     it.durationSeconds >= 10 &&
                     it.selfRating != "TOO_SHORT" &&
-                    (it.overallScore >= 60 || it.structureScore >= 60)
+                    it.overallScore >= 60
             }
             val hasSubstantiveVolume = if (node.pillar == "MATH" || node.pillar == "PHYSICS") latestNonDiag.size >= 6 else count >= 3
             val gates = buildList {

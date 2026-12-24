@@ -93,6 +93,7 @@ fun MasteryScreen(
     var showAddProjectDialog by remember { mutableStateOf(false) }
     var showAddScheduleDialog by remember { mutableStateOf(false) }
     var pendingDeleteSchedule by remember { mutableStateOf<StudyScheduleBlockEntity?>(null) }
+    var pendingMasteryStrictAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
     var selectedScheduleDay by rememberSaveable { mutableIntStateOf(1) }
     var ghUserInput by remember(state.settings.githubUsername) { mutableStateOf(state.settings.githubUsername) }
     var ghTokenInput by remember(state.settings.githubToken) { mutableStateOf(state.settings.githubToken) }
@@ -359,7 +360,13 @@ fun MasteryScreen(
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(50))
                                                     .background(if (block.autoBlockApps && block.isEnabled) LockInColors.AccentBg else LockInColors.SurfaceAlt)
-                                                    .clickable { vm.toggleScheduleAutoBlock(block) }
+                                                    .clickable {
+                                                        if (state.settings.strictModeEnabled && block.autoBlockApps && block.isEnabled) {
+                                                            pendingMasteryStrictAction = "Matikan Blokir Jadwal '${block.title}'" to { vm.toggleScheduleAutoBlock(block) }
+                                                        } else {
+                                                            vm.toggleScheduleAutoBlock(block)
+                                                        }
+                                                    }
                                                     .padding(horizontal = 7.dp, vertical = 2.dp)
                                             ) {
                                                 Text(
@@ -373,7 +380,13 @@ fun MasteryScreen(
                                     }
                                     Switch(
                                         checked = block.isEnabled,
-                                        onCheckedChange = { vm.toggleScheduleBlock(block) },
+                                        onCheckedChange = { next ->
+                                            if (state.settings.strictModeEnabled && !next && block.autoBlockApps) {
+                                                pendingMasteryStrictAction = "Nonaktifkan Jadwal '${block.title}'" to { vm.toggleScheduleBlock(block) }
+                                            } else {
+                                                vm.toggleScheduleBlock(block)
+                                            }
+                                        },
                                         colors = warmSageSwitchColors()
                                     )
                                     IconButton(onClick = { pendingDeleteSchedule = block }) {
@@ -603,7 +616,7 @@ fun MasteryScreen(
                         LiquidGlassPrimaryButton(
                             onClick = {
                                 val reqTab = when {
-                                    node.pillar == "JAPANESE" -> 0
+                                    node.pillar == "JAPANESE" -> 2
                                     node.id == "eng_academic_writing" -> 3
                                     node.pillar == "ENGLISH" -> 1
                                     else -> 2 // Both Scholarship STEM AND all 16 Frontier Mastery blocks launch real Lv 1-4 parametric practice!
@@ -812,8 +825,13 @@ fun MasteryScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        vm.deleteScheduleBlock(block.id)
+                        val b = block
                         pendingDeleteSchedule = null
+                        if (state.settings.strictModeEnabled && b.isEnabled && b.autoBlockApps) {
+                            pendingMasteryStrictAction = "Hapus Jadwal '${b.title}'" to { vm.deleteScheduleBlock(b.id) }
+                        } else {
+                            vm.deleteScheduleBlock(b.id)
+                        }
                     }
                 ) { Text("Hapus", color = LockInColors.Urgent, fontWeight = FontWeight.Bold) }
             },
@@ -858,6 +876,17 @@ fun MasteryScreen(
                 }) { Text("Simpan") }
             },
             dismissButton = { TextButton(onClick = { showAddScheduleDialog = false }) { Text("Batal") } }
+        )
+    }
+
+    pendingMasteryStrictAction?.let { (label, onConfirm) ->
+        com.lockin.app.ui.recap.StrictFrictionConfirmDialog(
+            actionLabel = label,
+            onDismiss = { pendingMasteryStrictAction = null },
+            onPassed = {
+                pendingMasteryStrictAction = null
+                onConfirm()
+            }
         )
     }
 }

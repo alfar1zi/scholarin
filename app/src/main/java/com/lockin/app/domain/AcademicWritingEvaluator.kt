@@ -482,9 +482,14 @@ object AcademicWritingEvaluator {
         val uniqueContent = contentWords.toSet()
         val ttr = if (contentWords.isEmpty()) 0.0 else uniqueContent.size.toDouble() / contentWords.size.toDouble()
         val guiraud = if (contentWords.isEmpty()) 0.0 else uniqueContent.size.toDouble() / sqrt(contentWords.size.toDouble())
+        val promptTopicSet = prompt.topicKeywords.map { it.lowercase() }.toSet()
         val freqMap = contentWords.groupingBy { it }.eachCount()
         val repeatedWords = freqMap.entries
-            .filter { it.value >= 4 || (wordCount >= 60 && it.value.toDouble() / contentWords.size.coerceAtLeast(1) > 0.09 && it.value >= 3) }
+            .filter { (w, cnt) ->
+                val isCoreTopic = w in promptTopicSet || promptTopicSet.any { w.startsWith(it) && it.length >= 4 }
+                if (wordCount >= 120 && isCoreTopic) cnt >= 8
+                else cnt >= 4 || (wordCount >= 60 && cnt.toDouble() / contentWords.size.coerceAtLeast(1) > 0.09 && cnt >= 3)
+            }
             .sortedByDescending { it.value }
             .take(3)
             .map { "${it.key} (${it.value}x)" }
@@ -519,7 +524,7 @@ object AcademicWritingEvaluator {
         val lengthRatio = (wordCount.toDouble() / effectiveTarget.coerceAtLeast(50)).coerceIn(0.0, 1.15)
         val topicHits = prompt.topicKeywords.count { kw -> Regex("\\b${Regex.escape(kw.lowercase())}\\w*\\b").containsMatchIn(lower) }
         val topicRatio = (topicHits.toDouble() / 4.0).coerceIn(0.0, 1.0)
-        val isSingleParaPrompt = prompt.id in setOf("wr_research_1", "wr_research_2") ||
+        val isSingleParaPrompt = prompt.id in setOf("wr_research_1", "wr_research_2", "diag_writing") ||
             prompt.prompt.contains("one focused", ignoreCase = true)
         val minParas = when {
             isSingleParaPrompt -> 1
@@ -708,14 +713,15 @@ object AcademicWritingEvaluator {
             )
 
             // 6. Paragraph & Thesis Architecture
+            val minStructWords = if (isSingleParaPrompt) 40 else (effectiveTarget * 0.65).toInt()
             add(
                 WritingSubSkillDiagnosis(
                     code = "WR_PARAGRAPH_STRUCTURE",
                     title = "Arsitektur Paragraf & Thesis",
                     status = when {
-                        paragraphCount >= minParas && hasThesisOrSummary -> "KUAT"
-                        paragraphCount < minParas || !hasThesisOrSummary -> "KURANG"
-                        else -> "CUKUP"
+                        wordCount >= minStructWords && paragraphCount >= minParas && hasThesisOrSummary -> "KUAT"
+                        paragraphCount >= minParas && hasThesisOrSummary -> "CUKUP"
+                        else -> "KURANG"
                     },
                     metricLabel = "$paragraphCount paragraf · $wordCount/$effectiveTarget kata",
                     diagnosis = when {
@@ -1123,7 +1129,7 @@ object AcademicWritingEvaluator {
             "rpm", "rtos", "xml", "html", "http", "lqr", "lcd", "svm", "fsm", "fft", "fsk",
             "spi", "sram", "msp", "msc", "npu", "mems", "mri", "xray", "x-ray"
         )
-        for (m in Regex("\\ban\\s+([bcdfgjklmnpqrstvwxyz][a-z]{2,})\\b").findAll(lower)) {
+        for (m in Regex("\\ban\\s+([bcdfghjklmnpqrstvwxyz][a-z]{2,})\\b").findAll(lower)) {
             val w = m.groupValues[1]
             if (!w.startsWith("hour") && !w.startsWith("honest") && !w.startsWith("honor") &&
                 !w.startsWith("heir") && w !in vowelSoundAcronyms
@@ -1160,9 +1166,12 @@ object AcademicWritingEvaluator {
                 break
             }
         }
-        val singularAre = Regex("\\b(it|this system|this method|this approach|the robot|the sensor)\\s+are\\b").find(lower)
-        if (singularAre != null) {
-            issues.add("'${singularAre.value}' -> subjek tunggal memakai 'is'")
+        for (singularAre in Regex("\\b(it|this system|this method|this approach|the robot|the sensor)\\s+are\\b").findAll(lower)) {
+            val prefix = lower.substring(0, singularAre.range.first).trimEnd()
+            if (!prefix.endsWith(" and")) {
+                issues.add("'${singularAre.value}' -> subjek tunggal memakai 'is'")
+                break
+            }
         }
         // Modal verb followed by past/gerund form
         val badModal = Regex("\\b(can|could|may|might|must|should|will|would)\\s+(worked|helped|reduced|increased|improved|growing|using|making)\\b").find(lower)

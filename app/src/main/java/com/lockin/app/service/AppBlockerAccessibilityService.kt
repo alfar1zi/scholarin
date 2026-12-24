@@ -1,9 +1,14 @@
 package com.lockin.app.service
 
 import android.accessibilityservice.AccessibilityService
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import android.text.TextUtils
 import android.view.accessibility.AccessibilityEvent
@@ -52,7 +57,8 @@ class AppBlockerAccessibilityService : AccessibilityService(), KoinComponent {
     @Volatile private var lastContentCheckEpoch = 0L
     @Volatile private var lastKickEpoch = 0L
     @Volatile private var lastOverlayShowEpoch = 0L
-    @Volatile private var lastDomInspectEpoch = 0L
+    private val lastVirtualByPkg = ConcurrentHashMap<String, Pair<Long, VisibleWindowTarget?>>()
+    private var screenStateReceiver: BroadcastReceiver? = null
 
     private val temporaryUnlocks = ConcurrentHashMap<String, Long>()
     private val lastLoggedAttempt = ConcurrentHashMap<String, Long>()
@@ -77,6 +83,7 @@ class AppBlockerAccessibilityService : AccessibilityService(), KoinComponent {
     override fun onServiceConnected() {
         super.onServiceConnected()
         overlayManager = BlockingOverlayManager(this)
+        registerScreenOffReceiver()
 
         serviceScope.launch(Dispatchers.IO) {
             runCatching { latestSettings = prefs.getCurrentSettings() }
@@ -161,20 +168,69 @@ class AppBlockerAccessibilityService : AccessibilityService(), KoinComponent {
         return visible
     }
 
+    private fun registerScreenOffReceiver() {
+        if (screenStateReceiver != null) return
+        val rx = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                if (intent?.action == Intent.ACTION_SCREEN_OFF) {
+                    stopStudyBankDrain(System.currentTimeMillis())
+                }
+            }
+        }
+        val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(rx, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(rx, filter)
+            }
+            screenStateReceiver = rx
+        }
+    }
+
+    private fun isScreenUnlockedInteractive(): Boolean {
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val interactive = pm?.isInteractive ?: true
+        val locked = km?.isKeyguardLocked ?: false
+        return interactive && !locked
+    }
+
     /**
      * Bounded, fast DOM inspection for YouTube Shorts & Browser social-media URL bypasses.
-     * Never blocks normal YouTube lectures or academic Chrome pages.
+     * Supports split-screen windows (scans matching window root, not only rootInActiveWindow)
+     * and caches per-package results across 250ms throttle so Study Bank drain never drops.
      */
     private fun inspectVirtualSocialTarget(pkg: String, nowEpoch: Long): VisibleWindowTarget? {
         val isYoutube = pkg == "com.google.android.youtube" && latestSettings.blockYoutubeShorts
         val isBrowser = pkg in AppBlockerRuleEvaluator.BROWSER_PACKAGES && latestSettings.blockBrowserSocials
         if (!isYoutube && !isBrowser) return null
-        if (nowEpoch - lastDomInspectEpoch < 320L) return null
-        lastDomInspectEpoch = nowEpoch
 
-        val root = runCatching { rootInActiveWindow }.getOrNull() ?: return null
-        if (root.packageName?.toString() != pkg) return null
+        val cached = lastVirtualByPkg[pkg]
+        if (cached != null && (nowEpoch - cached.first) < 250L) {
+            return cached.second
+        }
 
+        // Collect all matching window roots (supports split-screen / multi-window!)
+        val roots = buildList {
+            runCatching {
+                windows?.forEach { win ->
+                    if (win.type == AccessibilityWindowInfo.TYPE_APPLICATION) {
+                        val r = win.root
+                        if (r != null && r.packageName?.toString() == pkg) add(r)
+                    }
+                }
+            }
+            runCatching { rootInActiveWindow }.getOrNull()?.let { r ->
+                if (r.packageName?.toString() == pkg && none { it == r }) add(r)
+            }
+        }
+        if (roots.isEmpty()) {
+            lastVirtualByPkg[pkg] = nowEpoch to null
+            return null
+        }
+
+        var detectedTarget: VisibleWindowTarget? = null
         if (isYoutube) {
             val shortsIds = listOf(
                 "com.google.android.youtube:id/reel_recycler",
@@ -182,20 +238,20 @@ class AppBlockerAccessibilityService : AccessibilityService(), KoinComponent {
                 "com.google.android.youtube:id/shorts_player",
                 "com.google.android.youtube:id/reel_watch_fragment_root"
             )
-            for (vid in shortsIds) {
-                val found = runCatching { root.findAccessibilityNodeInfosByViewId(vid) }.getOrNull()
-                if (!found.isNullOrEmpty()) {
-                    return VisibleWindowTarget(
-                        targetKey = "$pkg#shorts",
-                        packageName = pkg,
-                        isYoutubeShorts = true
-                    )
+            outerYt@ for (root in roots) {
+                for (vid in shortsIds) {
+                    val found = runCatching { root.findAccessibilityNodeInfosByViewId(vid) }.getOrNull()
+                    if (!found.isNullOrEmpty()) {
+                        detectedTarget = VisibleWindowTarget(
+                            targetKey = "$pkg#shorts",
+                            packageName = pkg,
+                            isYoutubeShorts = true
+                        )
+                        break@outerYt
+                    }
                 }
             }
-            return null
-        }
-
-        if (isBrowser) {
+        } else if (isBrowser) {
             val urlBarIds = listOf(
                 "$pkg:id/url_bar",
                 "$pkg:id/location_bar_edit_text",
@@ -204,33 +260,37 @@ class AppBlockerAccessibilityService : AccessibilityService(), KoinComponent {
                 "$pkg:id/search_box_text",
                 "com.android.chrome:id/url_bar"
             )
-            for (vid in urlBarIds) {
-                val nodes = runCatching { root.findAccessibilityNodeInfosByViewId(vid) }.getOrNull()
-                if (!nodes.isNullOrEmpty()) {
-                    for (node in nodes) {
-                        val rawUrl = node.text?.toString()
-                        val detected = AppBlockerRuleEvaluator.detectBlockedSocialUrlLabel(rawUrl)
-                        if (detected != null) {
-                            return VisibleWindowTarget(
-                                targetKey = "$pkg#social#$detected",
-                                packageName = pkg,
-                                browserSocialLabel = detected
-                            )
+            outerBr@ for (root in roots) {
+                for (vid in urlBarIds) {
+                    val nodes = runCatching { root.findAccessibilityNodeInfosByViewId(vid) }.getOrNull()
+                    if (!nodes.isNullOrEmpty()) {
+                        for (node in nodes) {
+                            val rawUrl = node.text?.toString()
+                            val detected = AppBlockerRuleEvaluator.detectBlockedSocialUrlLabel(rawUrl)
+                            if (detected != null) {
+                                detectedTarget = VisibleWindowTarget(
+                                    targetKey = "$pkg#social#$detected",
+                                    packageName = pkg,
+                                    browserSocialLabel = detected
+                                )
+                                break@outerBr
+                            }
                         }
                     }
                 }
-            }
-            // Fallback bounded breadth-first scan for browsers with non-standard toolbar IDs (max 40 nodes)
-            val detectedFromFallback = findSocialUrlBounded(root, maxNodes = 40)
-            if (detectedFromFallback != null) {
-                return VisibleWindowTarget(
-                    targetKey = "$pkg#social#$detectedFromFallback",
-                    packageName = pkg,
-                    browserSocialLabel = detectedFromFallback
-                )
+                val detectedFromFallback = findSocialUrlBounded(root, maxNodes = 40)
+                if (detectedFromFallback != null) {
+                    detectedTarget = VisibleWindowTarget(
+                        targetKey = "$pkg#social#$detectedFromFallback",
+                        packageName = pkg,
+                        browserSocialLabel = detectedFromFallback
+                    )
+                    break@outerBr
+                }
             }
         }
-        return null
+        lastVirtualByPkg[pkg] = nowEpoch to detectedTarget
+        return detectedTarget
     }
 
     private fun findSocialUrlBounded(root: AccessibilityNodeInfo, maxNodes: Int): String? {
@@ -257,6 +317,10 @@ class AppBlockerAccessibilityService : AccessibilityService(), KoinComponent {
     private fun evaluateVisibleWindows(eventPkg: String?) {
         if (!::overlayManager.isInitialized) return
         val nowEpoch = System.currentTimeMillis()
+        if (!isScreenUnlockedInteractive()) {
+            stopStudyBankDrain(nowEpoch)
+            return
+        }
         val visiblePackages = collectVisibleAppPackages(eventPkg)
 
         // Scholarin brought to foreground without any blocked pane beside it -> dismiss overlay cleanly
@@ -277,11 +341,22 @@ class AppBlockerAccessibilityService : AccessibilityService(), KoinComponent {
             return
         }
 
-        // Refresh usage cache asynchronously AND re-evaluate once refreshed so quota decisions never stay stale
+        // Refresh usage cache & external AI/YouTube study credit asynchronously every 30s
         if (nowEpoch - lastUsageFetchEpoch > 30_000L) {
             lastUsageFetchEpoch = nowEpoch
             serviceScope.launch(Dispatchers.IO) {
                 cachedUsageMinutes = UsageStatsQuotaTracker.getTodayUsageMinutesByPackage(this@AppBlockerAccessibilityService)
+                if (latestSettings.studyBankEnabled &&
+                    UsageStatsQuotaTracker.hasUsageStatsPermission(this@AppBlockerAccessibilityService) &&
+                    !FocusTimerStateHolder.state.value.isRunning
+                ) {
+                    runCatching {
+                        val summary = UsageStatsQuotaTracker.getTodayExternalStudySummary(this@AppBlockerAccessibilityService)
+                        if (summary.totalCreditedMinutes > 0) {
+                            prefs.syncExternalStudyUsage(summary.totalCreditedMinutes, summary.summaryText)
+                        }
+                    }
+                }
                 launch(Dispatchers.Main.immediate) {
                     evaluateVisibleWindows(eventPkg = null)
                 }
@@ -303,8 +378,8 @@ class AppBlockerAccessibilityService : AccessibilityService(), KoinComponent {
             val tempExpiry = temporaryUnlocks[candidate.targetKey] ?: temporaryUnlocks[pkg] ?: 0L
             if (nowEpoch < tempExpiry) continue
 
-            // Reset mindful-pause pass if user left social media for >= 4s
-            if (mindfulPausePassedKey != null && mindfulPausePassedKey != candidate.targetKey && leftSocialAtEpoch > 0L && (nowEpoch - leftSocialAtEpoch) >= 4_000L) {
+            // Reset mindful-pause pass whenever user left social media for >= 4s (even when returning to the SAME app!)
+            if (mindfulPausePassedKey != null && leftSocialAtEpoch > 0L && (nowEpoch - leftSocialAtEpoch) >= 4_000L) {
                 mindfulPausePassedKey = null
             }
             val pausePassed = (mindfulPausePassedKey == candidate.targetKey)
@@ -343,14 +418,23 @@ class AppBlockerAccessibilityService : AccessibilityService(), KoinComponent {
             stopStudyBankDrain(nowEpoch)
         }
 
-        // Only dismiss overlay if user intentionally left blocked app to a non-launcher app (and not YouTube PiP over Home)
+        // Dismiss overlay cleanly when user returned to a clean non-blocked app (including clean YouTube/Chrome study tabs after exiting Shorts/social URL!)
         if (overlayManager.isShowing()) {
-            val graceMs = if (latestSettings.strictModeEnabled && overlayManager.currentReason != BlockDecisionReason.MINDFUL_PAUSE) 31_000L else 1_800L
-            val graceActive = (nowEpoch - lastOverlayShowEpoch) < graceMs
-            val nonLauncherNonPip = visiblePackages.any {
-                it !in AppBlockerRuleEvaluator.LAUNCHER_PACKAGES && it != "com.google.android.youtube"
+            val showingVirtual = overlayManager.currentBlockedPackage?.let { it.contains("#shorts") || it.contains("#social#") } == true
+            val graceMs = when {
+                showingVirtual -> 700L
+                latestSettings.strictModeEnabled && overlayManager.currentReason != BlockDecisionReason.MINDFUL_PAUSE -> 31_000L
+                else -> 1_800L
             }
-            if (!graceActive && nonLauncherNonPip) {
+            val graceActive = (nowEpoch - lastOverlayShowEpoch) < graceMs
+            val safeToDismiss = if (showingVirtual) {
+                visiblePackages.any { it !in AppBlockerRuleEvaluator.LAUNCHER_PACKAGES }
+            } else {
+                visiblePackages.any {
+                    it !in AppBlockerRuleEvaluator.LAUNCHER_PACKAGES && it != "com.google.android.youtube"
+                }
+            }
+            if (!graceActive && safeToDismiss) {
                 overlayManager.dismiss()
             }
         }
@@ -367,6 +451,10 @@ class AppBlockerAccessibilityService : AccessibilityService(), KoinComponent {
         drainTickerJob = serviceScope.launch {
             while (isActive && activeDrainTargetKey == targetKey) {
                 delay(1_000L)
+                if (!isScreenUnlockedInteractive()) {
+                    stopStudyBankDrain(System.currentTimeMillis())
+                    break
+                }
                 val s = latestSettings
                 if (!s.studyBankEnabled) break
                 pendingSpendBufferSec += 1
@@ -398,6 +486,8 @@ class AppBlockerAccessibilityService : AccessibilityService(), KoinComponent {
                     pendingSpendBufferSec = 0
                     val remaining = prefs.spendStudyBankSeconds(toSpend)
                     if (remaining <= 0) {
+                        // Synchronously mirror balance=0 into latestSettings BEFORE re-evaluating so it triggers STUDY_BANK_EMPTY (not stale MINDFUL_PAUSE!)
+                        latestSettings = latestSettings.copy(studyBankBalanceSeconds = 0)
                         mindfulPausePassedKey = null
                         activeDrainTargetKey = null
                         evaluateVisibleWindows(eventPkg = null)
@@ -506,7 +596,11 @@ class AppBlockerAccessibilityService : AccessibilityService(), KoinComponent {
                 onMindfulPauseContinue = { passedKey ->
                     mindfulPausePassedKey = passedKey
                     leftSocialAtEpoch = 0L
-                    startOrKeepStudyBankDrain(passedKey, appLabel)
+                    // Only start draining if the user is still inside a non-launcher app (never drain on Home screen!)
+                    val curVisible = collectVisibleAppPackages(null)
+                    if (curVisible.any { it !in AppBlockerRuleEvaluator.LAUNCHER_PACKAGES }) {
+                        startOrKeepStudyBankDrain(passedKey, appLabel)
+                    }
                 }
             )
         } else if (reason != BlockDecisionReason.MINDFUL_PAUSE && nowEpoch - lastOverlayShowEpoch > 1_000L) {
@@ -527,6 +621,8 @@ class AppBlockerAccessibilityService : AccessibilityService(), KoinComponent {
     }
 
     override fun onDestroy() {
+        screenStateReceiver?.let { runCatching { unregisterReceiver(it) } }
+        screenStateReceiver = null
         stopStudyBankDrain(System.currentTimeMillis())
         if (::overlayManager.isInitialized) {
             overlayManager.dismissWarningBanner()

@@ -419,8 +419,13 @@ private fun LockInRoot(
         }
 
         if (showPocketSprint) {
-            val topStem = state.adaptivePlan.skillStates.firstOrNull {
-                it.prerequisitesMet && it.pillar in setOf("MATH", "PHYSICS")
+            val topFocus = state.adaptivePlan.topFocusNode
+            val topStem = if (topFocus != null && topFocus.prerequisitesMet && topFocus.pillar in setOf("MATH", "PHYSICS")) {
+                topFocus
+            } else {
+                state.adaptivePlan.skillStates.firstOrNull {
+                    it.prerequisitesMet && it.pillar in setOf("MATH", "PHYSICS")
+                }
             }
             PocketSprintDialog(
                 targetNodeId = topStem?.nodeId ?: "math_b1_algebra",
@@ -429,6 +434,9 @@ private fun LockInRoot(
                 bankSnapshot = state.studyBank,
                 onEarnPocketReward = { modeLabel, nid, note ->
                     vm.earnPocketSprintReward(modeLabel, nid, note)
+                },
+                onRecordStemStage = { nid, topic, checkpoint, ok ->
+                    vm.recordStemStageCheckpoint(nid, topic, checkpoint, ok)
                 },
                 onSubmitWritingChunk = { chunk, promptId, draft ->
                     val prompt = AcademicWritingEvaluator.promptsForTrack("IELTS_TASK2")

@@ -282,7 +282,7 @@ class BlockingOverlayManager(private val context: Context) {
         container.addView(sub)
 
         if (isPauseMode) {
-            val pauseSec = (bankSnapshot?.mindfulPauseSeconds ?: 8).coerceIn(3, 20)
+            val pauseSec = (bankSnapshot?.mindfulPauseSeconds ?: 8).coerceIn(1, 20)
             val cancelBtn = makePrimaryButton("Batal, Kembali Fokus ke Scholarin") {
                 launchScholarin()
             }

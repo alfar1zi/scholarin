@@ -469,6 +469,8 @@ class AppUpdateCheckWorker(
             return Result.success()
         }
         prefs.setLastNotifiedUpdateTag(info.tagName)
+        // Clear 6h silent check throttle so tapping the notification surfaces the update banner immediately!
+        prefs.setLastUpdateCheckEpoch(0L)
 
         val nm = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val openIntent = PendingIntent.getActivity(

@@ -187,6 +187,7 @@ data class BlockedAppRuleEntity(
     val isWhitelistedLocked: Boolean = false
 )
 
+@Serializable
 @Entity(tableName = "blocked_attempts")
 data class BlockedAttemptLogEntity(
     @PrimaryKey val id: String,

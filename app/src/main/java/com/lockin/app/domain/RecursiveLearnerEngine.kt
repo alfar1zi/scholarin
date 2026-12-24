@@ -111,6 +111,11 @@ object RecursiveLearnerEngine {
             "Dominan kalimat tunggal pendek yang menahan Grammar IELTS di Band 5.5-6.0.",
             "Sisipkan minimal 40% klausa subordinatif ('Although...', '..., which enables...')."
         ),
+        "WR_LOW_COMPLEX_SENTENCE" to Triple(
+            "Minim Complex Sentences (Writing)",
+            "Dominan kalimat tunggal pendek yang menahan Grammar IELTS di Band 5.5-6.0.",
+            "Sisipkan minimal 40% klausa subordinatif ('Although...', 'Whereas...', '..., which enables...')."
+        ),
         "WR_MECHANICS" to Triple(
             "Grammar & Transfer Indonesia-Inggris (Writing)",
             "Kesalahan artikel a/an, uncountable plural ('informations'), atau konjungsi ganda.",
@@ -120,6 +125,36 @@ object RecursiveLearnerEngine {
             "Kohesi & Konektor Logika Terbatas",
             "Kurang variasi konektor kontras, sebab-akibat, dan contoh.",
             "Gunakan minimal 3 jenis konektor berbeda (However, Consequently, For instance)."
+        ),
+        "WR_COHESION" to Triple(
+            "Kohesi & Konektor Logika Terbatas (Writing)",
+            "Kurang variasi konektor kontras, sebab-akibat, dan contoh antar-paragraf.",
+            "Gunakan minimal 3 jenis konektor berbeda (However, Consequently, For instance)."
+        ),
+        "WR_NO_CONTRAST_LINK" to Triple(
+            "Minim Konektor Kontras (Writing)",
+            "Argumen masih searah tanpa penanda kontras atau perbandingan tajam.",
+            "Tambahkan kontras eksplisit dengan 'However,', 'Whereas...', atau 'Conversely,'."
+        ),
+        "WR_WORD_REPETITION" to Triple(
+            "Pengulangan Kata Berlebih (Writing)",
+            "Kata non-topik diulang terlalu sering sehingga menurunkan skor Lexical Resource.",
+            "Ganti pengulangan dengan sinonim akademik atau parafrase struktural."
+        ),
+        "WR_INFORMAL_REGISTER" to Triple(
+            "Gaya Bahasa Informal (Writing)",
+            "Terdapat kontraksi (don't/can't) atau diksi kasual yang memotong Band IELTS Academic.",
+            "Ubah seluruh kontraksi menjadi bentuk penuh ('do not', 'cannot') dan hindari kata kasual."
+        ),
+        "WR_PARAGRAPH_STRUCTURE" to Triple(
+            "Arsitektur Paragraf & Panjang Esai (Writing)",
+            "Jumlah paragraf, penanda tesis/kesimpulan, atau panjang kata masih di bawah target.",
+            "Pisahkan tiap ide utama ke paragraf terpisah dan tutup dengan kalimat sintesis tegas."
+        ),
+        "WR_NO_HEDGING" to Triple(
+            "Klaim Terlalu Absolut / Minim Hedging (Writing)",
+            "Argumen akademik memakai absolutisme ('always/proves') tanpa hedging terukur.",
+            "Haluskan klaim dengan 'tends to', 'suggests that', atau 'can significantly reduce'."
         ),
         "SPK_LONG_PAUSE" to Triple(
             "Jeda Mati >5 Detik (Speaking)",
@@ -200,7 +235,17 @@ object RecursiveLearnerEngine {
             val recent = recentSlice.count { it.code == code }
             val earlier = total - recent
             val latestEpoch = list.maxOf { it.epoch }
-            val anyCleanAfter = realAttempts.count { it.createdAtEpoch > latestEpoch && it.isCorrect && it.errorTag == "LANCAR" }
+            val anyCleanAfter = when {
+                code.startsWith("WR_") -> realWritingAttempts.count {
+                    it.createdAtEpoch > latestEpoch && it.isCorrect && !it.recognizedWorkflowNote.contains(code)
+                }
+                code.startsWith("SPK_") -> realOralRecs.count {
+                    it.createdAtEpoch > latestEpoch && it.overallScore >= 72 && it.primaryWeaknessTag != code
+                }
+                else -> realStemAttempts.count {
+                    it.createdAtEpoch > latestEpoch && it.isCorrect && it.errorTag == "LANCAR"
+                }
+            }
             val status = when {
                 earlier >= 2 && recent >= 1 && anyCleanAfter == 0 && total >= 3 -> "KAMBUH"
                 recent >= 2 -> "AKTIF_KRONIS"

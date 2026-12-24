@@ -138,7 +138,8 @@ object UsageStatsQuotaTracker {
                     staleOther.forEach { otherPkg ->
                         val s = pkgSessionStart.remove(otherPkg)
                         activeActivities.remove(otherPkg)
-                        if (s != null) addClamped(otherPkg, s, ev.timeStamp)
+                        // Cap dropped-pause stale spans at 15 min so a missing ACTIVITY_PAUSED never credits 3 hours!
+                        if (s != null) addClamped(otherPkg, s, minOf(ev.timeStamp, s + 15L * 60_000L))
                     }
                     val set = activeActivities.getOrPut(pkg) { mutableSetOf() }
                     if (set.isEmpty()) {

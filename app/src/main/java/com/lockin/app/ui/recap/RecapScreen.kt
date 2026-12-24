@@ -838,7 +838,13 @@ fun RecapScreen(
         val ctx = LocalContext.current
         val nowMs = remember { System.currentTimeMillis() }
         val actData = remember(state.sessions, state.practiceAttempts, state.oralRecordings) {
-            WidgetDataAggregator.buildActivityHeatmap(nowMs, state.sessions, state.practiceAttempts, state.oralRecordings)
+            WidgetDataAggregator.buildActivityHeatmap(
+                nowEpoch = nowMs,
+                sessions = state.sessions,
+                attempts = state.practiceAttempts,
+                oralRecordings = state.oralRecordings,
+                externalStudyMinutesToday = state.externalStudy.totalCreditedMinutes
+            )
         }
         val quizData = remember(state.masteryNodes, state.practiceAttempts, state.oralRecordings, state.settings) {
             WidgetDataAggregator.buildFlashQuizCard(nowMs, state.masteryNodes, state.practiceAttempts, state.oralRecordings, state.settings)
@@ -891,7 +897,7 @@ fun RecapScreen(
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text("1. Study Activity Heatmap (4x2)", style = MaterialTheme.typography.titleMedium, color = LockInColors.Ink)
-                                Text("Grafik kontribusi 12 minggu ala GitHub + streak & stiker.", style = MaterialTheme.typography.labelSmall, color = LockInColors.Muted)
+                                Text("Grafik kontribusi 18 minggu (widget) ala GitHub + streak & stiker.", style = MaterialTheme.typography.labelSmall, color = LockInColors.Muted)
                             }
                             StatusPill(actData.vibeTag, fg = LockInColors.AccentHi, bg = LockInColors.AccentBg)
                         }

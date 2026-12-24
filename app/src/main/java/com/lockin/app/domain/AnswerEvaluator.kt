@@ -215,7 +215,11 @@ object AnswerEvaluator {
                     if (canvasErases >= 3) {
                         add("Banyak coret/hapus ulang di Canvas (${canvasErases}x): rencana langkah awal belum rapi.")
                     }
-                    val isUnsimplified = (raw.contains("+") || raw.contains("*") || raw.contains("/") || raw.contains("^")) &&
+                    val strippedUnitsRaw = raw.replace(
+                        Regex("(?i)(?<=\\d|\\)|\\s)(m/s\\^?2|m/s|km/jam|km/h|ksteps/s|rad/s|rev/s|bit/s|b/s)\\s*$"),
+                        ""
+                    ).trim()
+                    val isUnsimplified = (strippedUnitsRaw.contains("+") || strippedUnitsRaw.contains("*") || strippedUnitsRaw.contains("/") || strippedUnitsRaw.contains("^")) &&
                         abs(expected - kotlin.math.round(expected)) <= 1e-6
                     if (isUnsimplified) {
                         add("Bentuk akhir belum disederhanakan ('$raw' bisa ditulis bersih sebagai '${kotlin.math.round(expected).toInt()}').")
@@ -528,9 +532,9 @@ object AnswerEvaluator {
             }
             s = s.substringAfterLast("=").trim()
         }
-        // Strip trailing physical & engineering unit tokens ONLY when preceded by a digit, ')', or whitespace
+        // Strip trailing physical & engineering unit tokens ONLY when preceded by a digit, ')', or whitespace (never strip algebraic variable 'x'!)
         s = s.replace(
-            Regex("(?i)(?<=\\d|\\)|\\s)(m/s\\^?2|m/s|km/jam|km/h|ksteps/s|m\\^2|m2|n\\*m|n\\.m|ohm|\u03A9|joule|newton|watt|volt|ampere|derajat|deg|rad|meter|detik|piksel|pixel|px|bytes?|bits?|warps?|fps|atm|db|khz|mhz|ghz|hz|kg|mg|cm|mm|nm|ms|us|\u03BCs|uj|\u03BCj|kb|mb|gb|m|j|n|w|v|a|s|\u00B0|%|x)\\s*$"),
+            Regex("(?i)(?<=\\d|\\)|\\s)(m/s\\^?2|m/s|km/jam|km/h|ksteps/s|m\\^2|m2|n\\*m|n\\.m|ohm|\u03A9|joule|newton|watt|volt|ampere|derajat|deg|rad|meter|detik|piksel|pixel|px|bytes?|bits?|warps?|fps|atm|db|khz|mhz|ghz|hz|kg|mg|cm|mm|nm|ms|us|\u03BCs|uj|\u03BCj|kb|mb|gb|m|j|n|w|v|a|s|\u00B0|%)\\s*$"),
             ""
         ).trim()
         if (s.isBlank()) return null

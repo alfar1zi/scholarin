@@ -61,6 +61,11 @@ class EnglishSpeechTranscriber(private val context: Context) {
         activeBiasingWords = biasingWords.filter { it.isNotBlank() }.distinct().take(40)
         wantContinuousListening = true
         busyRetryCount = 0
+        silentRearmCount = 0
+        _state.value = _state.value.copy(
+            nBestHypotheses = emptyList(),
+            confidenceScores = emptyList()
+        )
         launchSession()
     }
 
@@ -138,7 +143,12 @@ class EnglishSpeechTranscriber(private val context: Context) {
                         SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "ASR membutuhkan paket suara offline en-US atau koneksi internet."
                         else -> "Pengenal suara berhenti (kode $error)."
                     }
-                    _state.value = _state.value.copy(isListening = false, statusNote = msg)
+                    _state.value = _state.value.copy(
+                        isListening = false,
+                        nBestHypotheses = emptyList(),
+                        confidenceScores = emptyList(),
+                        statusNote = msg
+                    )
                 }
                 override fun onResults(results: Bundle?) {
                     silentRearmCount = 0
@@ -151,12 +161,18 @@ class EnglishSpeechTranscriber(private val context: Context) {
                     val cur = _state.value
                     val addition = best.ifBlank { cur.livePartialText.trim() }
                     val merged = listOf(cur.finalTranscript, addition).filter { it.isNotBlank() }.joinToString(" ")
+                    val prevPrefix = cur.finalTranscript.trim()
+                    val mergedHyps = if (hyps.isNotEmpty()) {
+                        hyps.map { h -> listOf(prevPrefix, h).filter { it.isNotBlank() }.joinToString(" ") }
+                    } else {
+                        cur.nBestHypotheses
+                    }
                     _state.value = cur.copy(
                         isListening = wantContinuousListening,
                         livePartialText = "",
                         finalTranscript = merged,
-                        nBestHypotheses = if (hyps.isNotEmpty()) hyps else cur.nBestHypotheses,
-                        confidenceScores = if (scores.isNotEmpty()) scores else cur.confidenceScores,
+                        nBestHypotheses = mergedHyps,
+                        confidenceScores = scores,
                         statusNote = if (wantContinuousListening) "Transkrip tertangkap · terus mendengarkan..." else if (addition.isNotBlank()) "Transkrip tertangkap." else "Tidak ada teks tertangkap."
                     )
                     if (wantContinuousListening) {
@@ -170,9 +186,16 @@ class EnglishSpeechTranscriber(private val context: Context) {
                         .orEmpty()
                     val part = hyps.firstOrNull().orEmpty()
                     if (part.isNotBlank()) {
-                        _state.value = _state.value.copy(
+                        val cur = _state.value
+                        val prevPrefix = cur.finalTranscript.trim()
+                        val mergedPartialHyps = if (hyps.size > 1) {
+                            hyps.map { h -> listOf(prevPrefix, h).filter { it.isNotBlank() }.joinToString(" ") }
+                        } else {
+                            cur.nBestHypotheses
+                        }
+                        _state.value = cur.copy(
                             livePartialText = part,
-                            nBestHypotheses = if (hyps.size > 1) hyps else _state.value.nBestHypotheses
+                            nBestHypotheses = mergedPartialHyps
                         )
                     }
                 }
@@ -223,7 +246,6 @@ class EnglishSpeechTranscriber(private val context: Context) {
 
     private fun destroyRecognizerOnly() {
         runCatching {
-            recognizer?.stopListening()
             recognizer?.cancel()
             recognizer?.destroy()
         }

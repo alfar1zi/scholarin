@@ -102,7 +102,8 @@ object WidgetDataAggregator {
         sessions: List<FocusSessionEntity>,
         attempts: List<PracticeAttemptEntity>,
         oralRecordings: List<OralDrillRecordingEntity>,
-        weekColumns: Int = 12
+        weekColumns: Int = 12,
+        externalStudyMinutesToday: Int = 0
     ): ActivityWidgetData {
         val zone = WibTimeConverter.WIB_ZONE
         val today = Instant.ofEpochMilli(nowEpoch).atZone(zone).toLocalDate()
@@ -112,6 +113,10 @@ object WidgetDataAggregator {
         val pointsByDate = mutableMapOf<LocalDate, Int>()
         val minsByDate = mutableMapOf<LocalDate, Int>()
 
+        if (externalStudyMinutesToday >= 5) {
+            minsByDate[today] = (minsByDate[today] ?: 0) + externalStudyMinutesToday
+            pointsByDate[today] = (pointsByDate[today] ?: 0) + (externalStudyMinutesToday / 15).coerceAtLeast(1)
+        }
         sessions.forEach { s ->
             val d = Instant.ofEpochMilli(s.startedAtEpoch).atZone(zone).toLocalDate()
             val mins = (s.durationSeconds / 60).coerceAtLeast(1)
@@ -119,7 +124,7 @@ object WidgetDataAggregator {
             // Every 15 focused minutes counts as 1 contribution unit
             pointsByDate[d] = (pointsByDate[d] ?: 0) + (mins / 15).coerceAtLeast(1)
         }
-        attempts.filter { !it.id.startsWith("diag_") && it.difficulty != "PAT_STAGE" && !it.id.startsWith("stchk_") }.forEach { a ->
+        attempts.filter { !it.id.startsWith("diag_") && it.difficulty != "DIAGNOSTIC" && it.difficulty != "PAT_STAGE" && !it.id.startsWith("stchk_") }.forEach { a ->
             val d = Instant.ofEpochMilli(a.createdAtEpoch).atZone(zone).toLocalDate()
             pointsByDate[d] = (pointsByDate[d] ?: 0) + 1
         }
@@ -376,20 +381,20 @@ object WidgetDataAggregator {
             mockExamSessions = mockExamSessions
         )
 
-        val todayMinutes = sessions
+        val externalTodayMin = if (settings.externalStudyDateKey == today.toString()) {
+            settings.externalStudyTotalMinutes.coerceAtLeast(0)
+        } else 0
+        val todayMinutes = (sessions
             .filter { Instant.ofEpochMilli(it.startedAtEpoch).atZone(zone).toLocalDate() == today }
-            .sumOf { it.durationSeconds } / 60
+            .sumOf { it.durationSeconds } / 60) + externalTodayMin
 
-        val activeDates = buildSet {
-            sessions.forEach { add(Instant.ofEpochMilli(it.startedAtEpoch).atZone(zone).toLocalDate()) }
-            attempts.filter { !it.id.startsWith("diag_") && it.difficulty != "DIAGNOSTIC" && it.difficulty != "PAT_STAGE" && !it.id.startsWith("stchk_") }.forEach {
-                add(Instant.ofEpochMilli(it.createdAtEpoch).atZone(zone).toLocalDate())
-            }
-            oralRecordings.filter { !it.id.startsWith("diag_") && it.filePath.isNotBlank() }.forEach {
-                add(Instant.ofEpochMilli(it.createdAtEpoch).atZone(zone).toLocalDate())
-            }
-        }
-        val streak = computeCombinedStreak(today, activeDates)
+        val streak = computeUnifiedStreakDays(
+            nowEpoch = nowEpoch,
+            sessions = sessions,
+            attempts = attempts,
+            oralRecordings = oralRecordings,
+            externalStudyMinutesToday = externalTodayMin
+        )
 
         val todayBlocks = schedules
             .filter { it.dayOfWeek == today.dayOfWeek.value && it.isEnabled }

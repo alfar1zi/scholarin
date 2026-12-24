@@ -127,28 +127,31 @@ object WeaknessAndAdaptiveEngine {
             }
         }
 
-        if (sortedAttempts.isNotEmpty()) {
-            val signErrors = sortedAttempts.count { it.errorTag == "SALAH_TANDA" }
-            if (signErrors >= 2 || (signErrors >= 1 && sortedAttempts.take(3).any { it.errorTag == "SALAH_TANDA" })) {
+        val stemOnlyAttempts = sortedAttempts.filter {
+            it.nodeId !in setOf("eng_academic_writing", "eng_writing_academic")
+        }
+        if (stemOnlyAttempts.isNotEmpty()) {
+            val signErrors = stemOnlyAttempts.count { it.errorTag == "SALAH_TANDA" }
+            if (signErrors >= 2 || (signErrors >= 1 && stemOnlyAttempts.take(3).any { it.errorTag == "SALAH_TANDA" })) {
                 patterns.add("Pola salah tanda (+/-) terdeteksi ${signErrors}x. Selalu cek tanda saat memindahkan suku melewati '='.")
             }
-            val arithSlips = sortedAttempts.count { it.errorTag in setOf("SELISIH_HITUNG", "FAKTOR_DUA", "TERBALIK_RASIO", "SALAH_DESIMAL_10X") }
+            val arithSlips = stemOnlyAttempts.count { it.errorTag in setOf("SELISIH_HITUNG", "FAKTOR_DUA", "TERBALIK_RASIO", "SALAH_DESIMAL_10X") }
             if (arithSlips >= 2) {
                 patterns.add("Kesalahan hitung/faktor koefisien/desimal 10x muncul ${arithSlips}x pada langkah akhir.")
             }
-            val rushedCount = sortedAttempts.count { it.errorTag == "TERBURU_BURU" }
+            val rushedCount = stemOnlyAttempts.count { it.errorTag == "TERBURU_BURU" }
             if (rushedCount >= 2) {
                 patterns.add("Terlalu terburu-buru (<12 detik) lalu salah di $rushedCount soal.")
             }
-            val wrongByNode = sortedAttempts.filter { !it.isCorrect }.groupBy { it.topicLabel }
+            val wrongByNode = stemOnlyAttempts.filter { !it.isCorrect }.groupBy { it.topicLabel }
             wrongByNode.entries.filter { it.value.size >= 2 }.forEach { (topic, list) ->
                 patterns.add("Kesalahan berulang pada $topic (${list.size}x salah).")
             }
-            val slowCount = sortedAttempts.count { it.durationSeconds > 75 }
+            val slowCount = stemOnlyAttempts.count { it.durationSeconds > 75 }
             if (slowCount >= 2) {
                 patterns.add("Kecepatan lambat pada $slowCount soal (>75 detik/soal), tersendat di manipulasi aljabar.")
             }
-            val heavyBacktrack = sortedAttempts.count { it.scratchpadErases >= 4 }
+            val heavyBacktrack = stemOnlyAttempts.count { it.scratchpadErases >= 4 }
             if (heavyBacktrack >= 2) {
                 patterns.add("Banyak hapus ulang di Canvas ($heavyBacktrack sesi >=4x hapus): rencana awal belum terstruktur.")
             }

@@ -41,13 +41,17 @@ class ActivityHeatmapWidgetProvider : AppWidgetProvider() {
             val sessions = runCatching { deps.db.focusSessionDao().getSinceOnce(0L) }.getOrDefault(emptyList())
             val attempts = runCatching { deps.db.practiceAttemptDao().getAllOnce() }.getOrDefault(emptyList())
             val oral = runCatching { deps.db.oralRecordingDao().getAllOnce() }.getOrDefault(emptyList())
+            val settings = runCatching { deps.prefs.getCurrentSettings() }.getOrNull()
+            val todayIso = java.time.Instant.ofEpochMilli(now).atZone(com.lockin.app.domain.WibTimeConverter.WIB_ZONE).toLocalDate().toString()
+            val extToday = if (settings?.externalStudyDateKey == todayIso) settings.externalStudyTotalMinutes.coerceAtLeast(0) else 0
 
             val data = WidgetDataAggregator.buildActivityHeatmap(
                 nowEpoch = now,
                 sessions = sessions,
                 attempts = attempts,
                 oralRecordings = oral,
-                weekColumns = 18
+                weekColumns = 18,
+                externalStudyMinutesToday = extToday
             )
 
             val mascotBmp = WidgetStickerRenderer.renderMascotSticker(context, data.mood, sizePx = 112, tiltDeg = -6f)

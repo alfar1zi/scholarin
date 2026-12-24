@@ -36,9 +36,11 @@ class LockInApp : Application() {
         createNotificationChannels()
         appScope.launch {
             initializer.ensureSeeded()
-            // Reconcile orphaned focusTimerRunning=true left after OS kill/reboot/in-place update
+            // Reconcile ONLY expired/paused orphaned focusTimerRunning=true so START_STICKY recovery stays intact for live timers!
             val settings = prefs.getCurrentSettings()
-            if (settings.focusTimerRunning && !FocusTimerStateHolder.state.value.isRunning) {
+            val nowMs = System.currentTimeMillis()
+            val timerExpiredOrPaused = settings.activeFocusEndsAtEpoch <= nowMs
+            if (settings.focusTimerRunning && !FocusTimerStateHolder.state.value.isRunning && timerExpiredOrPaused) {
                 prefs.setActiveTimerState(running = false)
             }
             // Prune stale cached APKs that are no longer newer than installed BuildConfig.VERSION_NAME

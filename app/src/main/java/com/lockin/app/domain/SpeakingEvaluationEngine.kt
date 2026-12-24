@@ -115,19 +115,20 @@ object SpeakingEvaluationEngine {
             val tol = maxOf(0.05, kotlin.math.abs(expectedNumericAnswer) * 0.02)
             val parsedTail = AnswerEvaluator.parseMathNumber(cleanTx)
             val tailMatches = parsedTail != null && kotlin.math.abs(parsedTail - expectedNumericAnswer) <= tol
-            val exprTokenRegex = Regex("(?:sqrt|sin|cos|tan|ln|log|abs)\\([^)]+\\)|\\(-?\\d+(?:\\.\\d+)?\\)\\^\\d+|-?\\d+(?:\\.\\d+)?(?:/\\d+)?")
+            val exprTokenRegex = Regex("(?:sqrt|sin|cos|tan|ln|log|abs)\\([^)]+\\)|\\(-?\\d+(?:\\.\\d+)?\\)\\^\\d+|-?\\d*(?:\\.\\d+)?\\*?pi(?:/\\d+)?|-?\\d+(?:\\.\\d+)?(?:/\\d+)?")
             val tailHalf = normalizedTx.substring((normalizedTx.length / 2).coerceAtMost(normalizedTx.length))
             val tailNumberMatches = exprTokenRegex.findAll(tailHalf).any { m ->
                 val v = AnswerEvaluator.parseMathNumber(m.value)
                 v != null && kotlin.math.abs(v - expectedNumericAnswer) <= tol
             }
-            val cueFollowedRegex = Regex("(?i)\\b(?:is|equals|equal|gives|answer|result|therefore|thus|so|get|final|becomes|value)\\b[^.\\n]{0,28}")
-            val cueNumberMatches = cueFollowedRegex.findAll(normalizedTx).any { seg ->
+            val cueFollowedRegex = Regex("(?i)\\b(?:answer|result|therefore|thus|so|final|solution|equals)\\b[^.\\n]{0,28}")
+            val cueMatches = cueFollowedRegex.findAll(normalizedTx).toList()
+            val cueNumberMatches = cueMatches.lastOrNull()?.let { seg ->
                 exprTokenRegex.findAll(seg.value).any { m ->
                     val v = AnswerEvaluator.parseMathNumber(m.value)
                     v != null && kotlin.math.abs(v - expectedNumericAnswer) <= tol
                 }
-            }
+            } == true
             tailMatches || tailNumberMatches || cueNumberMatches
         } else true
 
@@ -209,7 +210,9 @@ object SpeakingEvaluationEngine {
             )
 
             // 4. Vocal Intonation (F0 Pitch Dynamics)
+            val pitchUnmeasured = dsp.pitchVarianceHz <= 0.01
             val pitchStatus = when {
+                pitchUnmeasured -> "CUKUP"
                 dsp.pitchVarianceHz in 15.0..45.0 -> "KUAT"
                 dsp.pitchVarianceHz in 11.5..15.0 || dsp.pitchVarianceHz > 45.0 -> "CUKUP"
                 else -> "KURANG"
@@ -219,11 +222,11 @@ object SpeakingEvaluationEngine {
                     code = "SPK_MONOTONE",
                     title = "Intonasi & Dinamika Nada (F0)",
                     status = pitchStatus,
-                    metricLabel = "Variasi ${dsp.pitchVarianceHz.roundToInt()} Hz",
-                    diagnosis = if (pitchStatus == "KURANG") {
-                        "Intonasi cenderung datar/monoton (${dsp.pitchVarianceHz.roundToInt()} Hz; ideal 16-38 Hz) sehingga kata kunci tidak menonjol."
-                    } else {
-                        "Dinamika nada vokal hidup (${dsp.pitchVarianceHz.roundToInt()} Hz), terdengar yakin dan komunikatif."
+                    metricLabel = if (pitchUnmeasured) "Belum terukur" else "Variasi ${dsp.pitchVarianceHz.roundToInt()} Hz",
+                    diagnosis = when {
+                        pitchUnmeasured -> "Belum cukup frame vokal harmonik untuk mengukur variasi nada; bicara sedikit lebih dekat ke mikrofon."
+                        pitchStatus == "KURANG" -> "Intonasi cenderung datar/monoton (${dsp.pitchVarianceHz.roundToInt()} Hz; ideal 16-38 Hz) sehingga kata kunci tidak menonjol."
+                        else -> "Dinamika nada vokal hidup (${dsp.pitchVarianceHz.roundToInt()} Hz), terdengar yakin dan komunikatif."
                     },
                     howToFix = "Naikkan nada sedikit pada kata transisi ('First', 'However', 'Because') lalu turunkan mantap pada angka/kesimpulan akhir."
                 )
@@ -338,12 +341,16 @@ object SpeakingEvaluationEngine {
             }
         }
         val rawOverall = dimPoints.average().roundToInt().coerceIn(20, 98)
-        val overall = if (isTooShort) minOf(rawOverall, 42) else rawOverall
+        val overall = when {
+            isTooShort -> minOf(rawOverall, 42)
+            oralMathAnswerChecked && !oralMathAnswerMatched -> minOf(rawOverall, 62)
+            else -> rawOverall
+        }
         val rawBand = 3.5 + (overall / 100.0) * 4.5
-        val band = if (isTooShort) {
-            ((rawBand * 2.0).roundToInt() / 2.0).coerceIn(4.0, 4.5)
-        } else {
-            ((rawBand * 2.0).roundToInt() / 2.0).coerceIn(4.0, 8.0)
+        val band = when {
+            isTooShort -> ((rawBand * 2.0).roundToInt() / 2.0).coerceIn(4.0, 4.5)
+            oralMathAnswerChecked && !oralMathAnswerMatched -> ((rawBand * 2.0).roundToInt() / 2.0).coerceIn(4.0, 6.0)
+            else -> ((rawBand * 2.0).roundToInt() / 2.0).coerceIn(4.0, 8.0)
         }
 
         val primaryWeak = subSkills.firstOrNull { it.status == "KURANG" }
@@ -456,14 +463,21 @@ object SpeakingEvaluationEngine {
             if (dsp.structureScore >= 74) 7.5 else if (dsp.structureScore >= 58) 6.5 else 5.0,
             if (foundTransitions.size >= 2) 7.5 else if (txWordCount == 0) 6.5 else 5.5
         ).average()
-        val lrScore = if (txWordCount == 0) band else {
+        val volumeScale = (txWordCount.toDouble() / 18.0).coerceIn(0.25, 1.0)
+        val lrScore = if (txWordCount == 0) {
+            minOf(band, 5.5)
+        } else {
             val uniqueRatio = txWords.distinct().size.toDouble() / txWordCount.coerceAtLeast(1)
             val kwBonus = (matchedKeywords.size * 0.45).coerceAtMost(1.8)
-            4.5 + (uniqueRatio * 2.5) + kwBonus - (totalTxFillers * 0.25)
+            val rawLr = 4.2 + (uniqueRatio * 2.4 * volumeScale) + (kwBonus * volumeScale) - (totalTxFillers * 0.25)
+            if (txWordCount < 10) rawLr.coerceAtMost(5.5) else rawLr
         }
-        val graScore = if (txWordCount == 0) band else {
+        val graScore = if (txWordCount == 0) {
+            minOf(band, 5.5)
+        } else {
             val complexHits = Regex("\\b(because|although|whereas|which|since|if|while|therefore)\\b").findAll(lowerTx).count()
-            6.0 + (complexHits * 0.45).coerceAtMost(1.8) - (spokenGrammarIssues.size * 0.55)
+            val rawGra = (4.8 + 1.2 * volumeScale) + (complexHits * 0.45 * volumeScale).coerceAtMost(1.8) - (spokenGrammarIssues.size * 0.55)
+            if (txWordCount < 10) rawGra.coerceAtMost(5.5) else rawGra
         }
         val prScore = listOf(
             if (dsp.signalQuality == "BAIK") 7.5 else 5.5,

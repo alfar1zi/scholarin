@@ -240,8 +240,10 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
         }
     }
     val currentQuiz = activeQuiz
-    var quizStartedAtMs by remember(currentQuiz.id) { mutableLongStateOf(System.currentTimeMillis()) }
-    var elapsedQuizSec by remember(currentQuiz.id) { mutableIntStateOf(0) }
+    // Keep timer & canvas states un-keyed on currentQuiz.id (reset explicitly on problem switch) so
+    // LaunchedEffect timer & widget deep-link canvas callbacks NEVER capture an orphaned MutableState!
+    var quizStartedAtMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var elapsedQuizSec by remember { mutableIntStateOf(0) }
     var quizAnswerInput by remember(currentQuiz.id) { mutableStateOf("") }
     var showSolutionSheet by remember { mutableStateOf(false) }
     var showHintSheet by remember { mutableStateOf(false) }
@@ -249,10 +251,12 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
     var showQuickSummaryNodeId by remember { mutableStateOf<String?>(null) }
     var activeMockBlueprintId by remember { mutableStateOf<String?>(null) }
     var showWritingResetDialog by remember { mutableStateOf(false) }
+    var pendingTimerStrictAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    var pendingAsrBiasing by remember { mutableStateOf<List<String>>(emptyList()) }
     var quizConfidence by remember(currentQuiz.id) { mutableStateOf(LearnerConfidence.CONFIDENT) }
     // Hint counter ALWAYS starts cleanly at 0/3 for every new, reset, or changed problem!
     var hintLevel by remember(currentQuiz.id) { mutableIntStateOf(0) }
-    var lastCanvasResult by remember(currentQuiz.id) { mutableStateOf<ScratchpadAnalysisResult?>(null) }
+    var lastCanvasResult by remember { mutableStateOf<ScratchpadAnalysisResult?>(null) }
     var lastSubmittedSpeakingTx by remember { mutableStateOf("") }
     // Pattern-Based Chunked Learning UI states across STEM, Speaking, and Writing
     val patternById = remember(state.patternProfile) {
@@ -289,7 +293,13 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
     LaunchedEffect(focusNavReq?.nonce) {
         val req = focusNavReq ?: return@LaunchedEffect
         selectedTab = req.subTab.coerceIn(0, 3)
-        req.oralMode?.let { oralMode = it.coerceIn(0, 2) }
+        req.oralMode?.let {
+            oralMode = it.coerceIn(0, 2)
+            if (req.subTab == 1) speakingStudioLane = 1
+        }
+        if (req.subTab == 1 && !req.nodeId.isNullOrBlank()) {
+            speakingStudioLane = 1
+        }
         if (!req.nodeId.isNullOrBlank()) {
             selectedTargetId = req.nodeId
             if (req.subTab == 2) {
@@ -366,7 +376,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
         else -> ANTI_FILLER_BRIDGES
     }
 
-    LaunchedEffect(selectedTab, quizNonce, hasSubmittedCurrentQuiz) {
+    LaunchedEffect(selectedTab, currentQuiz.id, hasSubmittedCurrentQuiz) {
         if (selectedTab == 2 && !hasSubmittedCurrentQuiz) {
             quizStartedAtMs = System.currentTimeMillis() - (elapsedQuizSec * 1000L)
             while (!hasSubmittedCurrentQuiz) {
@@ -384,7 +394,8 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
 
     DisposableEffect(Unit) {
         onDispose {
-            // Stop playback/ASR on screen exit, but NEVER silently destroy an active WAV recording on bottom-tab switches!
+            // Stop playback/TTS/ASR on screen exit, but NEVER silently destroy an active WAV recording on bottom-tab switches!
+            vm.stopPronunciationModel()
             vm.stopOralPlayback()
             vm.stopEnglishTranscript()
         }
@@ -408,8 +419,10 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            vm.startEnglishTranscript()
+            vm.startEnglishTranscript(pendingAsrBiasing)
+            pendingAsrBiasing = emptyList()
         } else {
+            pendingAsrBiasing = emptyList()
             val appInfo = android.content.Intent(
                 android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                 android.net.Uri.parse("package:${context.packageName}")
@@ -599,7 +612,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                                 val mode = when (pomodoroPhaseIdx) {
                                     1 -> "SHORT_BREAK"
                                     2 -> "LONG_BREAK"
-                                    else -> if (selectedMinutes == 15) "ORAL_MATH" else "DEEP_WORK"
+                                    else -> if (selectedMinutes == 15 && selectedCategory == "ENGLISH") "ORAL_MATH" else "DEEP_WORK"
                                 }
                                 // Only latch session-level block when user EXPLICITLY enabled extra-session lock outside a schedule.
                                 // Inside a schedule, SCHEDULE_ACTIVE already locks and automatically releases when schedule ends.
@@ -633,9 +646,16 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                             )
                         }
                     } else {
+                        val strictTimerLocked = state.settings.strictModeEnabled && (inScheduledBlock || timer.blockApps)
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
                             LiquidGlassButton(
-                                onClick = { vm.pauseOrResumeTimer() },
+                                onClick = {
+                                    if (strictTimerLocked && !timer.isPaused) {
+                                        pendingTimerStrictAction = "Jeda Timer Fokus Terkunci" to { vm.pauseOrResumeTimer() }
+                                    } else {
+                                        vm.pauseOrResumeTimer()
+                                    }
+                                },
                                 modifier = Modifier.weight(1f).height(50.dp)
                             ) {
                                 PhosphorIcon(if (timer.isPaused) R.drawable.ic_play else R.drawable.ic_pause, tint = LockInColors.Ink, size = 16.dp)
@@ -644,8 +664,15 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                             }
                             LiquidGlassButton(
                                 onClick = {
-                                    vm.stopTimer()
-                                    lockSocialsExtraSession = false
+                                    if (strictTimerLocked) {
+                                        pendingTimerStrictAction = "Hentikan Timer Fokus Terkunci" to {
+                                            vm.stopTimer()
+                                            lockSocialsExtraSession = false
+                                        }
+                                    } else {
+                                        vm.stopTimer()
+                                        lockSocialsExtraSession = false
+                                    }
                                 },
                                 modifier = Modifier.weight(1f).height(50.dp),
                                 tint = LockInColors.Urgent
@@ -681,6 +708,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                 item {
                     PronunciationStudioPanel(
                         dna = state.pronunciationDna,
+                        baselineIelts = state.dynamicProfile.verifiedIelts,
                         transcriptState = transcriptState,
                         ttsState = ttsState,
                         symbolMode = state.settings.mathSymbolMode,
@@ -689,7 +717,10 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                         onStartListening = { biasing ->
                             val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
                             if (granted) vm.startEnglishTranscript(biasing)
-                            else asrMicPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            else {
+                                pendingAsrBiasing = biasing
+                                asrMicPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
                         },
                         onStopListening = { vm.stopEnglishTranscript() },
                         onClearTranscript = { vm.clearEnglishTranscript() },
@@ -840,7 +871,9 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                                 active = false,
                                 onClick = {
                                     vm.clearEnglishTranscript()
+                                    vm.clearAiCoach()
                                     lastSpeakingChunkEval = null
+                                    lastSubmittedSpeakingTx = ""
                                     when (oralMode) {
                                         0 -> {
                                             val unlockedStem = state.adaptivePlan.skillStates
@@ -933,6 +966,57 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                             }
                         }
 
+                        if (speakingChunkMode == 0) {
+                            // Chunk mode uses live ASR speech-to-text so structural slots are evaluated cleanly
+                            // WITHOUT saving tiny 5s clips into full oral_recordings and dragging down Full Band!
+                            val chunkListening = transcriptState.isListening
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                LiquidGlassPrimaryButton(
+                                    onClick = {
+                                        if (!chunkListening) {
+                                            vm.clearEnglishTranscript()
+                                            lastSpeakingChunkEval = null
+                                            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                                            if (granted) vm.startEnglishTranscript()
+                                            else {
+                                                pendingAsrBiasing = emptyList()
+                                                asrMicPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                            }
+                                        } else {
+                                            vm.stopEnglishTranscript()
+                                            val captured = transcriptState.combinedLiveText.trim()
+                                            if (captured.isNotBlank()) {
+                                                lastSpeakingChunkEval = vm.submitSpeakingChunk(
+                                                    chunk = activeSpChunk,
+                                                    promptText = activeOralPromptText,
+                                                    transcript = captured
+                                                )
+                                            } else {
+                                                vm.notifyMessage("Belum ada ucapan Bahasa Inggris tertangkap. Coba bicara lebih jelas dekat mikrofon.")
+                                            }
+                                        }
+                                    },
+                                    destructive = chunkListening,
+                                    modifier = Modifier.weight(1f).height(50.dp)
+                                ) {
+                                    val labelInk = if (chunkListening) LockInColors.Surface else LockInColors.OnAccent
+                                    PhosphorIcon(if (chunkListening) R.drawable.ic_stop else R.drawable.ic_mic, tint = labelInk, size = 16.dp)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = if (chunkListening) "Selesai & Cek Pola" else "Ucapkan ${activeSpChunk.shortLabel}",
+                                        color = labelInk,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                            if (chunkListening && transcriptState.combinedLiveText.isNotBlank()) {
+                                Text(
+                                    text = "Terdengar: \"${transcriptState.combinedLiveText}\"",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = LockInColors.AccentHi
+                                )
+                            }
+                        } else {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                             if (isRecording) {
                                 LiquidGlassButton(
@@ -966,10 +1050,8 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                                             transcript = capturedTx,
                                             expectedNumericAnswer = if (oralMode == 0) currentOralMath.expectedNumericAnswer else null,
                                             solutionSteps = if (oralMode == 0) currentOralMath.solutionSteps else emptyList(),
-                                            activeChunk = if (speakingChunkMode == 0) activeSpChunk else null,
-                                            onChunkEvaluated = { spChunkEv ->
-                                                lastSpeakingChunkEval = spChunkEv
-                                            }
+                                            activeChunk = null,
+                                            onChunkEvaluated = null
                                         )
                                     }
                                 },
@@ -981,6 +1063,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                                 Spacer(Modifier.width(8.dp))
                                 Text(if (isRecording) "Selesai Rekam" else "Mulai Rekam", color = labelInk, fontWeight = FontWeight.SemiBold)
                             }
+                        }
                         }
 
                         // Dedicated Chunk Audit action when practicing Speaking piece-by-piece
@@ -1076,7 +1159,11 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                 val selectedTopicLabel = if (quizNodeId == "ADAPTIVE") {
                     "Adaptif"
                 } else {
-                    state.masteryNodes.firstOrNull { it.id == quizNodeId }?.title?.substringBefore(":") ?: "Adaptif"
+                    state.masteryNodes.firstOrNull { it.id == quizNodeId }?.title
+                        ?.substringBefore(":")
+                        ?.substringBefore(" (")
+                        ?.take(14)
+                        ?: "Adaptif"
                 }
                 BentoTile {
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -1086,6 +1173,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Row(
+                                modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -1101,6 +1189,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                                     onClick = { activeMockBlueprintId = "mock_debrecen_cs" }
                                 )
                             }
+                            Spacer(Modifier.width(6.dp))
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -1411,8 +1500,10 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                                 onClick = {
                                     if (hasSubmittedCurrentQuiz) {
                                         showSolutionSheet = true
+                                    } else if (com.lockin.app.domain.BlockSummaryRepository.guideFor(currentQuiz.nodeId) != null) {
+                                        // Penalty-free concept reference (does NOT silently burn Hint 1/3!)
+                                        showQuickSummaryNodeId = currentQuiz.nodeId
                                     } else {
-                                        if (hintLevel == 0) hintLevel = 1
                                         showHintSheet = true
                                     }
                                 },
@@ -1499,7 +1590,9 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
             item {
                 val writingAttempts = remember(state.practiceAttempts) {
                     state.practiceAttempts.filter {
-                        it.nodeId in setOf("eng_academic_writing", "eng_writing_academic") && it.difficulty != "DIAGNOSTIC"
+                        it.nodeId in setOf("eng_academic_writing", "eng_writing_academic") &&
+                            it.difficulty != "DIAGNOSTIC" &&
+                            !PatternLearningEngine.isChunkOrStageAttempt(it)
                     }
                 }
                 val wrChunks = remember(writingTrackKey) { PatternLearningEngine.writingChunksForTrack(writingTrackKey) }
@@ -2257,6 +2350,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                             val dur = elapsedQuizSec.coerceAtLeast(1)
                             reviewedQuiz = currentQuiz
                             hasSubmittedCurrentQuiz = true
+                            vm.clearAiCoach()
                             val ok = vm.submitPracticeAnswer(
                                 problem = currentQuiz,
                                 userAnswer = "",
@@ -2320,7 +2414,9 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                     color = LockInColors.Muted
                 )
                 lastLevelUpEvent?.let { evUp ->
-                    val needsExam = activeQuizSkill?.readyForPromotionExam == true && activeQuizSkill.pendingExamTargetLevel != null
+                    val evTargetNodeId = evUp.unlockedNodeId ?: displayQuiz.nodeId
+                    val evSkill = bktById[evTargetNodeId] ?: activeQuizSkill
+                    val needsExam = evSkill?.readyForPromotionExam == true && evSkill.pendingExamTargetLevel != null
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2336,11 +2432,11 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                             LiquidGlassPrimaryButton(
                                 onClick = {
                                     if (needsExam) {
-                                        val tgt = activeQuizSkill?.pendingExamTargetLevel ?: 2
-                                        activeMockBlueprintId = PromotionExamEngine.blueprintIdFor(resolvedQuizNodeId, tgt)
+                                        val tgt = evSkill?.pendingExamTargetLevel ?: 2
+                                        activeMockBlueprintId = PromotionExamEngine.blueprintIdFor(evTargetNodeId, tgt)
                                         showSolutionSheet = false
                                     } else {
-                                        val nextLvl = if (evUp.unlockedNodeId == resolvedQuizNodeId) (evUp.unlockedLevel ?: 0) else 1
+                                        val nextLvl = if (evUp.unlockedNodeId == displayQuiz.nodeId) (evUp.unlockedLevel ?: 0) else 1
                                         advanceToFreshQuiz(nextNodeId = evUp.unlockedNodeId, nextLevel = nextLvl)
                                         showSolutionSheet = false
                                     }
@@ -2349,8 +2445,8 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                             ) {
                                 Text(
                                     text = when {
-                                        needsExam -> "Mulai Ujian Kenaikan Lv ${activeQuizSkill?.pendingExamTargetLevel ?: 2}"
-                                        evUp.unlockedNodeId == resolvedQuizNodeId -> "Lanjut ke Lv ${evUp.unlockedLevel ?: maxUnlockedQuizLevel}"
+                                        needsExam -> "Mulai Ujian Kenaikan Lv ${evSkill?.pendingExamTargetLevel ?: 2}"
+                                        evUp.unlockedNodeId == displayQuiz.nodeId -> "Lanjut ke Lv ${evUp.unlockedLevel ?: maxUnlockedQuizLevel}"
                                         else -> "Mulai Blok Baru (Lv 1)"
                                     },
                                     color = LockInColors.OnAccent,
@@ -2508,6 +2604,9 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                     onClick = {
                         currentOralMath = displayQuiz
                         oralMode = 0
+                        speakingStudioLane = 1
+                        vm.clearEnglishTranscript()
+                        lastSpeakingChunkEval = null
                         showSolutionSheet = false
                         selectedTab = 1
                     },
@@ -2571,8 +2670,17 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                             label = phrase,
                             active = false,
                             onClick = {
-                                val sep = if (writingDraft.isBlank() || writingDraft.endsWith(" ") || writingDraft.endsWith("\n")) "" else " "
-                                writingDraft += sep + phrase.removeSuffix("...") + " "
+                                val cleanPhrase = phrase.removeSuffix("...") + " "
+                                if (writingChunkMode == 0) {
+                                    val wrChunksNow = PatternLearningEngine.writingChunksForTrack(writingTrackKey)
+                                    val activeChunkId = (wrChunksNow.firstOrNull { it.chunkId == selectedWritingChunkId } ?: wrChunksNow.first()).chunkId
+                                    val prev = writingChunkDrafts[activeChunkId].orEmpty()
+                                    val sep = if (prev.isBlank() || prev.endsWith(" ") || prev.endsWith("\n")) "" else " "
+                                    writingChunkDrafts[activeChunkId] = prev + sep + cleanPhrase
+                                } else {
+                                    val sep = if (writingDraft.isBlank() || writingDraft.endsWith(" ") || writingDraft.endsWith("\n")) "" else " "
+                                    writingDraft += sep + cleanPhrase
+                                }
                                 showWritingGuideSheet = false
                             }
                         )
@@ -2874,9 +2982,9 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
             }
         )
     }
-    // SHEET 10: Quiz Topic Picker (Scholarship STEM + all 16 Frontier Research & Principal Engineering blocks!)
+    // SHEET 10: Quiz Topic Picker (Scholarship STEM + Japanese MEXT + all 16 Frontier Research & Principal Engineering blocks!)
     if (showQuizTopicSheet) {
-        val scholarshipPracticeNodes = state.masteryNodes.filter { it.pillar == "MATH" || it.pillar == "PHYSICS" }
+        val scholarshipPracticeNodes = state.masteryNodes.filter { it.pillar in setOf("MATH", "PHYSICS", "JAPANESE") }
         val frontierPracticeNodes = state.masteryNodes.filter { it.trackType == "EVERGREEN_MASTERY" }.sortedBy { it.orderIndex }
         CalmBottomSheet(
             onDismissRequest = { showQuizTopicSheet = false }
@@ -2973,5 +3081,16 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                 Spacer(Modifier.height(16.dp))
             }
         }
+    }
+
+    pendingTimerStrictAction?.let { (label, onConfirm) ->
+        com.lockin.app.ui.recap.StrictFrictionConfirmDialog(
+            actionLabel = label,
+            onDismiss = { pendingTimerStrictAction = null },
+            onPassed = {
+                pendingTimerStrictAction = null
+                onConfirm()
+            }
+        )
     }
 }

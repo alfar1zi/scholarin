@@ -501,14 +501,30 @@ class LockInPreferences(private val context: Context) {
             it[Keys.BLOCK_SCHEDULE] = snapshot.blockDuringSchedule
             it[Keys.ENFORCE_QUOTA] = snapshot.enforceDailyQuota
             it[Keys.STUDY_BANK_ENABLED] = snapshot.studyBankEnabled
+            it[Keys.STUDY_BANK_BALANCE_SEC] = snapshot.studyBankBalanceSeconds.coerceAtLeast(0)
+            it[Keys.STUDY_BANK_EARNED_SEC] = snapshot.studyBankEarnedTodaySeconds.coerceAtLeast(0)
+            it[Keys.STUDY_BANK_SPENT_SEC] = snapshot.studyBankSpentTodaySeconds.coerceAtLeast(0)
+            if (snapshot.studyBankDateKey.isNotBlank()) it[Keys.STUDY_BANK_DATE_KEY] = snapshot.studyBankDateKey
             it[Keys.STUDY_BANK_DAILY_CAP_MIN] = snapshot.studyBankDailyCapMinutes.coerceIn(5, 120)
             it[Keys.STUDY_BANK_MIN_PER_REWARD] = snapshot.studyBankMinutesPerReward.coerceIn(2, 15)
             it[Keys.STUDY_BANK_QUIZ_REWARD_MIN] = snapshot.studyBankQuizRewardMinutes.coerceIn(1, 5)
             it[Keys.MINDFUL_PAUSE_SEC] = snapshot.mindfulPauseSeconds.coerceIn(0, 20)
             it[Keys.BLOCK_YOUTUBE_SHORTS] = snapshot.blockYoutubeShorts
             it[Keys.BLOCK_BROWSER_SOCIALS] = snapshot.blockBrowserSocials
+            if (snapshot.emergencyUnlockDateKey.isNotBlank()) {
+                it[Keys.EMERGENCY_UNLOCK_DATE] = snapshot.emergencyUnlockDateKey
+                it[Keys.EMERGENCY_UNLOCK_COUNT] = snapshot.emergencyUnlockCountToday.coerceAtLeast(0)
+            }
+            if (snapshot.externalStudyDateKey.isNotBlank()) {
+                it[Keys.EXTERNAL_STUDY_DATE] = snapshot.externalStudyDateKey
+                it[Keys.EXTERNAL_STUDY_CREDITED_MIN] = snapshot.externalStudyCreditedMinutes.coerceAtLeast(0)
+                it[Keys.EXTERNAL_STUDY_TOTAL_MIN] = snapshot.externalStudyTotalMinutes.coerceAtLeast(0)
+                it[Keys.EXTERNAL_STUDY_SUMMARY] = snapshot.externalStudySummaryText
+            }
+            it[Keys.FOCUS_SHIELD_MANUAL] = snapshot.focusShieldManualOn
             it[Keys.MEXT_ENABLED] = snapshot.mextTrackEnabled
             it[Keys.WEEKLY_GOAL_HOURS] = snapshot.weeklyGoalHours
+            if (snapshot.geminiApiKey.isNotBlank()) it[Keys.GEMINI_API_KEY] = snapshot.geminiApiKey
             if (snapshot.githubUsername.isNotBlank()) it[Keys.GH_USER] = snapshot.githubUsername
             if (snapshot.githubToken.isNotBlank()) it[Keys.GH_TOKEN] = snapshot.githubToken
             it[Keys.GH_TECH_REPOS] = snapshot.githubTechRepoCount
@@ -516,6 +532,8 @@ class LockInPreferences(private val context: Context) {
             it[Keys.GH_SUMMARY] = snapshot.githubSummary
             it[Keys.GH_LAST_SYNC] = snapshot.githubLastSyncEpoch
             if (snapshot.scholarshipFeedUrl.isNotBlank()) it[Keys.FEED_URL] = snapshot.scholarshipFeedUrl
+            it[Keys.FEED_LAST_SYNC] = snapshot.lastFeedSyncEpoch
+            if (snapshot.lastFeedStatus.isNotBlank()) it[Keys.FEED_STATUS] = snapshot.lastFeedStatus
             if (snapshot.googleEmail.isNotBlank()) {
                 it[Keys.GOOGLE_EMAIL] = snapshot.googleEmail
                 it[Keys.GOOGLE_DISPLAY_NAME] = snapshot.googleDisplayName

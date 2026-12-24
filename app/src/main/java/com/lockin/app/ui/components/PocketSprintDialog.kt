@@ -105,12 +105,14 @@ fun PocketSprintDialog(
     symbolMode: Boolean,
     bankSnapshot: StudyBankSnapshot,
     onEarnPocketReward: (modeLabel: String, nodeId: String, summaryNote: String) -> Unit,
+    onRecordStemStage: (nodeId: String, topicLabel: String, checkpoint: com.lockin.app.domain.StemMicroCheckpoint, passed: Boolean) -> Unit = { _, _, _, _ -> },
     onSubmitWritingChunk: (chunk: PatternChunkBlueprint, promptId: String, draft: String) -> PatternChunkEvaluation?,
     onDismiss: () -> Unit
 ) {
     var modeTab by remember { mutableIntStateOf(0) } // 0=STEM Kilat, 1=Silent Speaking, 2=Flash Rangkuman, 3=Micro-Writing
     var roundSeed by remember { mutableIntStateOf(0) }
     var earnedRoundsThisOpen by remember { mutableIntStateOf(0) }
+    var conceptClaimsThisOpen by remember { mutableIntStateOf(0) }
     var lastRewardBanner by remember { mutableStateOf<String?>(null) }
 
     Dialog(
@@ -248,7 +250,8 @@ fun PocketSprintDialog(
                             problemId = problem.id,
                             checkpoints = checkpoints,
                             symbolMode = symbolMode,
-                            onStageAnswered = { _, ok ->
+                            onStageAnswered = { stageId, ok ->
+                                onRecordStemStage(problem.nodeId, problem.topicLabel, stageId, ok)
                                 stageAttemptCount++
                                 if (ok) stagePassCount++
                                 if (!rewardedThisProblem && stageAttemptCount >= checkpoints.size && stagePassCount >= 1) {
@@ -419,18 +422,25 @@ fun PocketSprintDialog(
                                                 }
                                             }
                                         }
-                                        if (!claimedConcept) {
+                                        if (!claimedConcept && conceptClaimsThisOpen < 1) {
                                             LiquidGlassPrimaryButton(
                                                 onClick = {
                                                     claimedConcept = true
+                                                    conceptClaimsThisOpen++
                                                     earnedRoundsThisOpen++
                                                     onEarnPocketReward("Flash Konsep", targetNodeId, topic.title)
-                                                    lastRewardBanner = "Konsep '${topic.title}' selesai diulas! +${bankSnapshot.quizRewardMinutes}m masuk Dompet Sosmed."
+                                                    lastRewardBanner = "Konsep '${topic.title}' selesai diulas! +${bankSnapshot.quizRewardMinutes}m masuk Dompet Sosmed (maks 1x/sesi; lanjut STEM/Speaking/Writing untuk tambahan)."
                                                 },
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
                                                 Text("Paham! Klaim +${bankSnapshot.quizRewardMinutes}m Sosmed", color = LockInColors.OnAccent, fontWeight = FontWeight.Bold)
                                             }
+                                        } else if (conceptClaimsThisOpen >= 1 && !claimedConcept) {
+                                            Text(
+                                                "Klaim baca konsep dibatasi 1x per sesi agar anti-farming. Selesaikan STEM Kilat, Silent Speaking, atau Micro-Writing untuk tambahan menit.",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = LockInColors.Muted
+                                            )
                                         }
                                     }
                                 }
@@ -486,8 +496,8 @@ fun PocketSprintDialog(
                                             val ev = onSubmitWritingChunk(activeChunk, activePrompt.id, microDraft)
                                             microEval = ev
                                             if (ev != null && ev.scorePercent >= 65) {
+                                                // MainViewModel.submitWritingChunk() already credits Study Bank + mastery minutes (no double-credit!)
                                                 earnedRoundsThisOpen++
-                                                onEarnPocketReward("Micro-Writing", "eng_academic_writing", "${activeChunk.shortLabel} (${ev.scorePercent}%)")
                                                 lastRewardBanner = "Paragraf ${activeChunk.shortLabel} lulus (${ev.scorePercent}%)! +${bankSnapshot.quizRewardMinutes}m masuk Dompet Sosmed."
                                             }
                                         },

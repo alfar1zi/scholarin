@@ -157,7 +157,7 @@ class V350PronunciationStudioTest {
         )
         assertEquals(WordMatchStatus.CLOSE, nBestGrade.first)
 
-        // Exact text but uncertain ASR confidence (0.55f) on long word -> ORANGE
+        // Exact text but uncertain ASR confidence (0.55f) on long word -> ORANGE (on final pass)
         val lowConfGrade = PronunciationStudioEngine.gradeSingleWord(
             spec = derivativeSpec,
             spokenWord = "derivative",
@@ -184,7 +184,7 @@ class V350PronunciationStudioTest {
         assertTrue(firstRes.troubleWords.any { it.spec.normalizedTarget == "theorem" })
         assertTrue(firstRes.troubleWords.any { it.spec.normalizedTarget == "variance" })
 
-        val dna1 = PronunciationStudioEngine.mergeAttemptIntoDna(
+        val (dna1, _) = PronunciationStudioEngine.mergeAttemptIntoDna(
             current = PronunciationDnaState(),
             sentence = s9,
             alignment = firstAlign,
@@ -209,7 +209,7 @@ class V350PronunciationStudioTest {
         assertTrue("Clean reading must pass", secondRes.passed)
         assertEquals(100, secondRes.wordAccuracyPercent)
 
-        val dna2 = PronunciationStudioEngine.mergeAttemptIntoDna(
+        val (dna2, _) = PronunciationStudioEngine.mergeAttemptIntoDna(
             current = dna1,
             sentence = s9,
             alignment = secondAlign,

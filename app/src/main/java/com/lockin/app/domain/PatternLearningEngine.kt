@@ -889,8 +889,8 @@ object PatternLearningEngine {
         draft: String
     ): PatternChunkEvaluation {
         val clean = draft.trim()
-        val hasPlaceholder = Regex("\\[[^\\]]{2,45}\\]").containsMatchIn(clean)
-        val cleanWithoutPlaceholders = clean.replace(Regex("\\[[^\\]]{1,45}\\]"), " ")
+        val hasPlaceholder = Regex("\\[[^\\]]{2,45}\\]").containsMatchIn(clean) || Regex("_{2,}").containsMatchIn(clean)
+        val cleanWithoutPlaceholders = clean.replace(Regex("\\[[^\\]]{1,45}\\]"), " ").replace(Regex("_{2,}"), " ")
         val lower = cleanWithoutPlaceholders.lowercase()
         val words = Regex("[a-zA-Z0-9']+(?:\\.[0-9]+)?").findAll(lower).map { it.value }.toList()
         val wc = words.size
@@ -1870,10 +1870,10 @@ object PatternLearningEngine {
                 // 2) Infer STEM stage mastery automatically from real STEM error tags!
                 val tag = att.errorTag.uppercase()
                 val stageId = when {
-                    tag in setOf("BELUM_PERNAH", "NO_CLUE", "KONSEP_DASAR", "SALAH_DOMAIN") -> "stem_s1_pattern_trap"
-                    tag in setOf("SALAH_RUMUS", "SALAH_METODE", "BENAR_PAKAI_HINT") -> "stem_s2_setup_law"
-                    tag in setOf("SALAH_TANDA", "SALAH_HITUNG", "SLIP_SALIN_CANVAS", "FORMAT_JAWABAN") -> "stem_s3_calc_precision"
-                    tag in setOf("AKAR_PALSU", "JEBAKAN_KLASIK", "SALAH_SATUAN", "SALAH_KUADRAN") -> "stem_s4_verify_guard"
+                    tag in setOf("BELUM_PERNAH", "BELUM_TAHU", "NO_CLUE", "KONSEP_DASAR", "KONSEP_ATURAN", "SALAH_DOMAIN") -> "stem_s1_pattern_trap"
+                    tag in setOf("SALAH_RUMUS", "SALAH_METODE", "BENAR_PAKAI_HINT", "TERBURU_BURU") -> "stem_s2_setup_law"
+                    tag in setOf("SALAH_TANDA", "SELISIH_HITUNG", "FAKTOR_DUA", "TERBALIK_RASIO", "SALAH_DESIMAL_10X", "SALAH_HITUNG", "SLIP_SALIN_CANVAS", "FORMAT_JAWABAN") -> "stem_s3_calc_precision"
+                    tag in setOf("AKAR_PALSU", "JEBAKAN_KONSEP", "JEBAKAN_KLASIK", "SALAH_SATUAN", "SALAH_KUADRAN") -> "stem_s4_verify_guard"
                     att.isCorrect -> null
                     else -> "stem_s2_setup_law"
                 }

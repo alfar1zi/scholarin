@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.sp
 import com.lockin.app.R
 import com.lockin.app.domain.AlignedWordState
 import com.lockin.app.domain.LiveAlignmentResult
+import com.lockin.app.domain.PronunciationBandLevel
 import com.lockin.app.domain.PronunciationDnaState
 import com.lockin.app.domain.PronunciationSentence
 import com.lockin.app.domain.PronunciationSentenceResult
@@ -87,6 +88,7 @@ private val WordRedBg = Color(0xFFFBE6E4)
 @Composable
 fun PronunciationStudioPanel(
     dna: PronunciationDnaState,
+    baselineIelts: Double,
     transcriptState: SpeechTranscriptState,
     ttsState: TtsSpeakerState,
     symbolMode: Boolean,
@@ -99,14 +101,35 @@ fun PronunciationStudioPanel(
     onBridgeToDirectSpeaking: (PronunciationTrack) -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
+    val bandReport = remember(dna, baselineIelts) {
+        PronunciationStudioEngine.computeBandReport(dna, baselineIelts)
+    }
+
     var selectedTrackIdx by rememberSaveable { mutableIntStateOf(0) }
     val tracks = PronunciationTrack.entries
     val activeTrack = tracks[selectedTrackIdx.coerceIn(0, tracks.lastIndex)]
-    val trackSentences = remember(activeTrack, dna.troubleWords) {
-        PronunciationStudioEngine.sentencesForTrack(activeTrack, dna)
+
+    var selectedLevelNum by rememberSaveable { mutableIntStateOf(bandReport.currentLevel.level) }
+    val clampedLevelNum = selectedLevelNum.coerceIn(1, bandReport.unlockedLevel.level)
+    val activeLevel = PronunciationBandLevel.fromInt(clampedLevelNum)
+
+    var variationSeed by rememberSaveable(activeTrack.key, activeLevel.level) { mutableIntStateOf(0) }
+    var troubleRefreshTick by remember { mutableIntStateOf(0) }
+
+    // Snapshot sentence list on explicit user actions (track/level/variationSeed/manual trouble refresh)
+    // so graduating a word in TROUBLE_REVIEW NEVER wipes the Result Card out from under the user!
+    val trackSentences = remember(activeTrack, activeLevel, variationSeed, troubleRefreshTick) {
+        PronunciationStudioEngine.sentencesFor(
+            track = activeTrack,
+            level = activeLevel,
+            variationSeed = variationSeed,
+            dna = dna
+        )
     }
-    var sentenceIdx by rememberSaveable(activeTrack.key) { mutableIntStateOf(0) }
-    val sentence = trackSentences[sentenceIdx.coerceIn(0, (trackSentences.size - 1).coerceAtLeast(0))]
+
+    var sentenceIdx by rememberSaveable(activeTrack.key, activeLevel.level, variationSeed) { mutableIntStateOf(0) }
+    val safeSentenceIdx = sentenceIdx.coerceIn(0, (trackSentences.size - 1).coerceAtLeast(0))
+    val sentence = trackSentences[safeSentenceIdx]
 
     // 0 = L1 Teks Penuh, 1 = L2 Isi Kosong (Cloze), 2 = L3 Tanpa Teks (Cue)
     var scaffoldLevel by rememberSaveable { mutableIntStateOf(0) }
@@ -114,16 +137,17 @@ fun PronunciationStudioPanel(
     var highlightPatterns by rememberSaveable { mutableStateOf(true) }
     var showPhoneticHint by rememberSaveable { mutableStateOf(true) }
     var showVocabDrawer by remember { mutableStateOf(false) }
+    var inlineHintBanner by remember(sentence.id) { mutableStateOf("") }
 
     // Per-sentence interactive state
     val lockedGreenWords = remember(sentence.id) { mutableStateMapOf<Int, AlignedWordState>() }
     var skippedIndices by remember(sentence.id) { mutableStateOf<Set<Int>>(emptySet()) }
+    var skipTokenFloor by remember(sentence.id) { mutableIntStateOf(0) }
     var inspectedWordIndex by remember(sentence.id) { mutableStateOf<Int?>(null) }
     var isFinalized by remember(sentence.id) { mutableStateOf(false) }
     var lastResult by remember(sentence.id) { mutableStateOf<PronunciationSentenceResult?>(null) }
     var prevGreenCount by remember(sentence.id) { mutableIntStateOf(0) }
 
-    // Cleanly stop TTS / ASR if user leaves Pronunciation panel
     DisposableEffect(Unit) {
         onDispose {
             onStopSpeak()
@@ -137,10 +161,12 @@ fun PronunciationStudioPanel(
         onClearTranscript()
         lockedGreenWords.clear()
         skippedIndices = emptySet()
+        skipTokenFloor = 0
         inspectedWordIndex = null
         isFinalized = false
         lastResult = null
         prevGreenCount = 0
+        inlineHintBanner = ""
     }
 
     val liveCombinedText = transcriptState.combinedLiveText
@@ -154,6 +180,7 @@ fun PronunciationStudioPanel(
         strictWordMode,
         lockedGreenWords.size,
         skippedIndices,
+        skipTokenFloor,
         isFinalized
     ) {
         PronunciationStudioEngine.alignLiveTranscript(
@@ -164,11 +191,29 @@ fun PronunciationStudioPanel(
             strictWordByWord = strictWordMode,
             lockedStates = lockedGreenWords.toMap(),
             skippedIndices = skippedIndices,
+            skipTokenFloor = skipTokenFloor,
             isFinalPass = isFinalized
         )
     }
 
-    // Lock already-green prefix words so SpeechRecognizer silence rearms NEVER reset user progress!
+    fun finalizeCurrentAttempt(finalAlign: LiveAlignmentResult) {
+        if (isFinalized) return
+        isFinalized = true
+        onStopListening()
+        val res = PronunciationStudioEngine.evaluateSentenceAttempt(sentence, finalAlign)
+        val (_, promoted) = PronunciationStudioEngine.mergeAttemptIntoDna(
+            current = dna,
+            sentence = sentence,
+            alignment = finalAlign,
+            result = res,
+            baselineIelts = baselineIelts
+        )
+        val enriched = res.copy(promotedToLevel = promoted)
+        lastResult = enriched
+        onAttemptCompleted(sentence, finalAlign, enriched)
+    }
+
+    // Lock already-green words & auto-finalize cleanly on sentence completion
     LaunchedEffect(alignment.wordStates, transcriptState.isListening) {
         if (transcriptState.isListening) {
             alignment.wordStates.forEach { st ->
@@ -180,13 +225,8 @@ fun PronunciationStudioPanel(
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             }
             prevGreenCount = alignment.greenCount
-            // Auto-complete smoothly when all words are spoken cleanly
             if (alignment.isSentenceFinished && !isFinalized) {
-                isFinalized = true
-                onStopListening()
-                val res = PronunciationStudioEngine.evaluateSentenceAttempt(sentence, alignment)
-                lastResult = res
-                onAttemptCompleted(sentence, alignment, res)
+                finalizeCurrentAttempt(alignment)
             }
         }
     }
@@ -209,6 +249,93 @@ fun PronunciationStudioPanel(
     )
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // 0. Compact Band Calibration & 5-Level Progression Strip
+        BentoTile {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Estimasi Band ${String.format("%.1f", bandReport.estimatedBand)} · ${activeLevel.shortLabel}",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = LockInColors.Ink,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = bandReport.statusLine,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = LockInColors.Muted
+                        )
+                    }
+                    StatusPill(
+                        text = activeLevel.bandRange,
+                        fg = LockInColors.AccentHi,
+                        bg = LockInColors.AccentBg
+                    )
+                }
+
+                // Sub-band compact row
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    MetricMiniPill("Pronun", String.format("%.1f", bandReport.pronunciationSubBand), Modifier.weight(1f))
+                    MetricMiniPill("Fluency", String.format("%.1f", bandReport.fluencySubBand), Modifier.weight(1f))
+                    MetricMiniPill("Lexis", String.format("%.1f", bandReport.lexicalSubBand), Modifier.weight(1f))
+                }
+
+                // 5 Level Chips (B1 Band 5.5 -> C2 Band 8.0-8.5)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    PronunciationBandLevel.entries.forEach { lvl ->
+                        val isUnlocked = lvl.level <= bandReport.unlockedLevel.level
+                        val chipLabel = if (isUnlocked) lvl.shortLabel else "${lvl.shortLabel} (Kunci)"
+                        QuietChip(
+                            label = chipLabel,
+                            active = lvl.level == activeLevel.level,
+                            onClick = {
+                                if (!isUnlocked) {
+                                    inlineHintBanner = "Lulus ${bandReport.requiredPassesForNext} variasi di ${bandReport.unlockedLevel.shortLabel} (akurasi >= 78%) untuk membuka ${lvl.shortLabel} (${lvl.bandRange})."
+                                } else if (lvl.level != activeLevel.level) {
+                                    resetSentenceSession()
+                                    selectedLevelNum = lvl.level
+                                    sentenceIdx = 0
+                                }
+                            }
+                        )
+                    }
+                }
+
+                if (bandReport.needsRemedialStepDown && activeLevel.level == bandReport.unlockedLevel.level) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(WordOrangeBg)
+                            .clickable {
+                                resetSentenceSession()
+                                selectedLevelNum = (activeLevel.level - 1).coerceAtLeast(1)
+                                sentenceIdx = 0
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "3 latihan terakhir < 64%. Turun sementara ke ${bandReport.currentLevel.shortLabel}?",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = WordOrangeInk,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text("Turun ->", style = MaterialTheme.typography.labelSmall, color = WordOrangeInk, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
         // 1. Track Selector Pills (Oral Math, IELTS P1, P2, P3/Interview, Kata Sulitku)
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -227,6 +354,10 @@ fun PronunciationStudioPanel(
                         if (idx != selectedTrackIdx) {
                             resetSentenceSession()
                             selectedTrackIdx = idx
+                            sentenceIdx = 0
+                            if (tr == PronunciationTrack.TROUBLE_REVIEW) {
+                                troubleRefreshTick++
+                            }
                         }
                     }
                 )
@@ -242,7 +373,7 @@ fun PronunciationStudioPanel(
             }
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                // Header: Step tag, CEFR badge, Progress count
+                // Header: Step tag, CEFR badge, Progress count + Variasi Baru / Refresh
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -251,16 +382,30 @@ fun PronunciationStudioPanel(
                     Column(modifier = Modifier.weight(1f)) {
                         SubjectDotLabel(label = sentence.stepTag, dotColor = LockInColors.Accent)
                         Text(
-                            text = "${sentenceIdx + 1}/${trackSentences.size} · CEFR ${sentence.cefrLevel} · ${alignment.greenCount} hijau · ${alignment.orangeCount} oren · ${alignment.redCount} merah",
+                            text = "${safeSentenceIdx + 1}/${trackSentences.size} · ${sentence.level.bandRange} · ${alignment.greenCount} hijau · ${alignment.orangeCount} oren · ${alignment.redCount} merah",
                             style = MaterialTheme.typography.labelSmall,
                             color = LockInColors.Muted
                         )
                     }
-                    if (alignment.maxGreenStreak >= 3) {
-                        StatusPill(
-                            text = "${alignment.maxGreenStreak} lancar",
-                            fg = WordGreenInk,
-                            bg = WordGreenBg
+                    if (activeTrack == PronunciationTrack.TROUBLE_REVIEW) {
+                        QuietChip(
+                            label = "Muat Ulang",
+                            active = false,
+                            onClick = {
+                                resetSentenceSession()
+                                troubleRefreshTick++
+                                sentenceIdx = 0
+                            }
+                        )
+                    } else {
+                        QuietChip(
+                            label = "Variasi Baru",
+                            active = false,
+                            onClick = {
+                                resetSentenceSession()
+                                variationSeed += 1
+                                sentenceIdx = 0
+                            }
                         )
                     }
                 }
@@ -270,7 +415,7 @@ fun PronunciationStudioPanel(
                     color = if (lastResult?.passed == true) WordGreenInk else LockInColors.Accent
                 )
 
-                // Compact Controls Row (L1/L2/L3 + Alir/Ketat + Pola)
+                // Compact Controls Row (L1/L2/L3 + Alir/Ketat + Pola + Baca)
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -279,13 +424,22 @@ fun PronunciationStudioPanel(
                         QuietChip(
                             label = lbl,
                             active = scaffoldLevel == lvlIdx,
-                            onClick = { scaffoldLevel = lvlIdx }
+                            onClick = {
+                                if (scaffoldLevel != lvlIdx) {
+                                    if (transcriptState.isListening) resetSentenceSession()
+                                    scaffoldLevel = lvlIdx
+                                    if (lvlIdx >= 1) showVocabDrawer = false
+                                }
+                            }
                         )
                     }
                     QuietChip(
                         label = if (strictWordMode) "Mode: Ketat" else "Mode: Alir",
                         active = strictWordMode,
-                        onClick = { strictWordMode = !strictWordMode }
+                        onClick = {
+                            if (transcriptState.isListening) resetSentenceSession()
+                            strictWordMode = !strictWordMode
+                        }
                     )
                     QuietChip(
                         label = if (highlightPatterns) "Pola ON" else "Pola",
@@ -299,7 +453,16 @@ fun PronunciationStudioPanel(
                     )
                 }
 
-                // Optional Pattern & Formula Banner (clean, calm Warm Stone surface)
+                if (inlineHintBanner.isNotBlank()) {
+                    Text(
+                        text = inlineHintBanner,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = WordOrangeInk,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
+                // Optional Pattern & Formula Banner
                 AnimatedVisibility(
                     visible = highlightPatterns || sentence.displayFormula != null,
                     enter = fadeIn(tween(150)) + expandVertically(tween(180)),
@@ -338,49 +501,72 @@ fun PronunciationStudioPanel(
                     }
                 }
 
-                // Active word phonetic mini-banner (helps B1 speakers immediately know how to pronounce the upcoming hard word)
+                // Active word phonetic mini-banner (ANTI-LEAK: never reveals hidden English word in L2/L3!)
                 val activeWord = alignment.wordStates.getOrNull(alignment.activeWordIndex)
-                if (showPhoneticHint && activeWord != null && !isFinalized && activeWord.spec.phoneticGuide.isNotBlank()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(LockInColors.AccentBg.copy(alpha = 0.7f))
-                            .clickable { onSpeakText(activeWord.spec.normalizedTarget, true) }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Fokus kata: \"${activeWord.spec.displayText}\" -> ${activeWord.spec.phoneticGuide} ${activeWord.spec.ipa}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = LockInColors.AccentHi,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(
-                            text = "Dengar 0.75x",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = LockInColors.Accent,
-                            fontWeight = FontWeight.Bold
-                        )
+                val activeWordHiddenInL2 = scaffoldLevel == 1 &&
+                    activeWord != null &&
+                    activeWord.spec.role != WordRole.NORMAL &&
+                    activeWord.status != WordMatchStatus.CORRECT &&
+                    activeWord.status != WordMatchStatus.CLOSE
+                if (showPhoneticHint && activeWord != null && !isFinalized && scaffoldLevel < 2) {
+                    if (activeWordHiddenInL2) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(LockInColors.AccentBg.copy(alpha = 0.6f))
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Tebak kata kunci (${activeWord.spec.meaningId.ifBlank { "istilah akademik" }}) lalu ucapkan dengan jelas!",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = LockInColors.AccentHi,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    } else if (activeWord.spec.phoneticGuide.isNotBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(LockInColors.AccentBg.copy(alpha = 0.7f))
+                                .clickable { onSpeakText(activeWord.spec.normalizedTarget, true) }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Fokus kata: \"${activeWord.spec.displayText}\" -> ${activeWord.spec.phoneticGuide} ${activeWord.spec.ipa}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = LockInColors.AccentHi,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "Dengar 0.75x",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = LockInColors.Accent,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
 
-                // Interactive Flow-Wrap Karaoke Word Canvas with AnimatedContent sentence switch!
+                // Interactive Flow-Wrap Karaoke Word Canvas
                 AnimatedContent(
-                    targetState = sentence.id,
+                    targetState = alignment,
+                    contentKey = { sentence.id },
                     transitionSpec = {
                         (fadeIn(tween(160, easing = EmilEaseOut)) + slideInHorizontally { it / 12 }) togetherWith
                             (fadeOut(tween(100)) + slideOutHorizontally { -it / 12 })
                     },
                     label = "sentenceTransition"
-                ) { _ ->
+                ) { targetAlign ->
                     if (scaffoldLevel == 2 && !isFinalized) {
-                        // L3: Cue-only mode (forces independent recall; reveals word pills as they turn Green/Orange/Red!)
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
-                                text = "Mode Tanpa Teks (L3): ucapkan kalimat mengikuti pola & kata kunci di bawah. Kata muncul otomatis saat kamu ucapkan!",
+                                text = "Mode Tanpa Teks (L3): ucapkan kalimat mengikuti pola & kata kunci makna. Kata muncul otomatis saat kamu ucapkan!",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = LockInColors.Muted
                             )
@@ -389,7 +575,7 @@ fun PronunciationStudioPanel(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                alignment.wordStates.forEach { ws ->
+                                targetAlign.wordStates.forEach { ws ->
                                     val revealed = ws.status == WordMatchStatus.CORRECT || ws.status == WordMatchStatus.CLOSE || ws.status == WordMatchStatus.WRONG
                                     val cueDisplay = when {
                                         revealed -> ws.spec.displayText
@@ -403,8 +589,12 @@ fun PronunciationStudioPanel(
                                         isSelected = inspectedWordIndex == ws.index,
                                         activePulseAlpha = activeWordPulse,
                                         onClick = {
-                                            inspectedWordIndex = if (inspectedWordIndex == ws.index) null else ws.index
-                                            onSpeakText(ws.spec.normalizedTarget, true)
+                                            if (revealed) {
+                                                inspectedWordIndex = if (inspectedWordIndex == ws.index) null else ws.index
+                                                onSpeakText(ws.spec.normalizedTarget, true)
+                                            } else {
+                                                inlineHintBanner = "Mode L3 aktif: ucapkan dulu untuk membuka kata, atau pindah ke L1 Teks untuk mendengar."
+                                            }
                                         }
                                     )
                                 }
@@ -416,14 +606,14 @@ fun PronunciationStudioPanel(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            alignment.wordStates.forEach { ws ->
+                            targetAlign.wordStates.forEach { ws ->
                                 val maskInL2 = scaffoldLevel == 1 &&
                                     ws.spec.role != WordRole.NORMAL &&
                                     ws.status != WordMatchStatus.CORRECT &&
                                     ws.status != WordMatchStatus.CLOSE &&
                                     !isFinalized
                                 val labelText = if (maskInL2) {
-                                    "___ (${ws.spec.meaningId.take(12).ifBlank { "vocab" }})"
+                                    "___ (${ws.spec.meaningId.take(14).ifBlank { "vocab" }})"
                                 } else {
                                     ws.spec.displayText
                                 }
@@ -434,8 +624,12 @@ fun PronunciationStudioPanel(
                                     isSelected = inspectedWordIndex == ws.index,
                                     activePulseAlpha = activeWordPulse,
                                     onClick = {
-                                        inspectedWordIndex = if (inspectedWordIndex == ws.index) null else ws.index
-                                        onSpeakText(ws.spec.normalizedTarget, true)
+                                        if (maskInL2) {
+                                            inlineHintBanner = "Mode L2 Kosong: coba ucapkan kata '${ws.spec.meaningId}' dulu sebelum membuka L1 Teks."
+                                        } else {
+                                            inspectedWordIndex = if (inspectedWordIndex == ws.index) null else ws.index
+                                            onSpeakText(ws.spec.normalizedTarget, true)
+                                        }
                                     }
                                 )
                             }
@@ -523,11 +717,29 @@ fun PronunciationStudioPanel(
                                 ) {
                                     Text("1.0x Normal", style = MaterialTheme.typography.labelSmall, color = LockInColors.Ink)
                                 }
-                                if (strictWordMode && ws.status == WordMatchStatus.WRONG) {
+                                if (strictWordMode && ws.status == WordMatchStatus.WRONG && !isFinalized) {
                                     LiquidGlassButton(
                                         onClick = {
-                                            skippedIndices = skippedIndices + ws.index
+                                            val nextSkipped = skippedIndices + ws.index
+                                            val nextFloor = maxOf(skipTokenFloor, alignment.spokenTokenCount)
+                                            skippedIndices = nextSkipped
+                                            skipTokenFloor = nextFloor
                                             inspectedWordIndex = null
+                                            // If that was the last remaining word in Ketat mode, finalize even if TTS paused ASR!
+                                            val postSkip = PronunciationStudioEngine.alignLiveTranscript(
+                                                sentence = sentence,
+                                                primarySpokenText = liveCombinedText,
+                                                nBestHypotheses = transcriptState.nBestHypotheses,
+                                                finalConfidence = bestConfidence,
+                                                strictWordByWord = true,
+                                                lockedStates = lockedGreenWords.toMap(),
+                                                skippedIndices = nextSkipped,
+                                                skipTokenFloor = nextFloor,
+                                                isFinalPass = false
+                                            )
+                                            if (postSkip.isSentenceFinished) {
+                                                finalizeCurrentAttempt(postSkip)
+                                            }
                                         },
                                         compact = true
                                     ) {
@@ -600,7 +812,7 @@ fun PronunciationStudioPanel(
                             fontWeight = FontWeight.SemiBold
                         )
                     }
-                    if (sentence.keyVocabWords.isNotEmpty()) {
+                    if (sentence.keyVocabWords.isNotEmpty() && (scaffoldLevel == 0 || isFinalized)) {
                         LiquidGlassButton(
                             onClick = { showVocabDrawer = !showVocabDrawer },
                             compact = true
@@ -615,8 +827,8 @@ fun PronunciationStudioPanel(
                     }
                 }
 
-                // Expandable Vocab Spotlight Drawer (keeps default screen clean!)
-                AnimatedVisibility(visible = showVocabDrawer) {
+                // Expandable Vocab Spotlight Drawer (only when L1 or finalized, never spoils L2/L3)
+                AnimatedVisibility(visible = showVocabDrawer && (scaffoldLevel == 0 || isFinalized)) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -674,7 +886,6 @@ fun PronunciationStudioPanel(
                         onClick = {
                             if (transcriptState.isListening) {
                                 onStopListening()
-                                isFinalized = true
                                 val finalAlign = PronunciationStudioEngine.alignLiveTranscript(
                                     sentence = sentence,
                                     primarySpokenText = transcriptState.combinedLiveText,
@@ -683,14 +894,18 @@ fun PronunciationStudioPanel(
                                     strictWordByWord = strictWordMode,
                                     lockedStates = lockedGreenWords.toMap(),
                                     skippedIndices = skippedIndices,
+                                    skipTokenFloor = skipTokenFloor,
                                     isFinalPass = true
                                 )
-                                if (finalAlign.completedCount > 0) {
-                                    val res = PronunciationStudioEngine.evaluateSentenceAttempt(sentence, finalAlign)
-                                    lastResult = res
-                                    onAttemptCompleted(sentence, finalAlign, res)
+                                if (finalAlign.spokenTokenCount == 0 && lockedGreenWords.isEmpty()) {
+                                    // Never finalize or unmask L2/L3 when user spoke 0 words!
+                                    inlineHintBanner = "Belum ada suara tertangkap. Ketuk Mulai Ucap dan bicara jelas dekat mikrofon."
+                                } else {
+                                    inlineHintBanner = ""
+                                    finalizeCurrentAttempt(finalAlign)
                                 }
                             } else {
+                                inlineHintBanner = ""
                                 if (isFinalized) resetSentenceSession()
                                 onStopSpeak()
                                 onStartListening(sentence.biasingKeywords)
@@ -715,7 +930,7 @@ fun PronunciationStudioPanel(
                     LiquidGlassButton(
                         onClick = {
                             resetSentenceSession()
-                            sentenceIdx = (sentenceIdx + 1) % trackSentences.size.coerceAtLeast(1)
+                            sentenceIdx = (safeSentenceIdx + 1) % trackSentences.size.coerceAtLeast(1)
                         },
                         modifier = Modifier.weight(0.26f).height(48.dp)
                     ) {
@@ -725,7 +940,7 @@ fun PronunciationStudioPanel(
             }
         }
 
-        // 3. 5-Dimension Result Summary Card + Direct Speaking Bridge
+        // 3. 5-Dimension Result Summary Card + Auto-Promotion + Direct Speaking Bridge
         lastResult?.let { res ->
             BentoTile(accentGlow = if (res.passed) LockInColors.Good else LockInColors.Amber) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -745,6 +960,32 @@ fun PronunciationStudioPanel(
                             fg = if (res.passed) WordGreenInk else WordOrangeInk,
                             bg = if (res.passed) WordGreenBg else WordOrangeBg
                         )
+                    }
+
+                    res.promotedToLevel?.let { nextLvl ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(WordGreenBg)
+                                .clickable {
+                                    resetSentenceSession()
+                                    selectedLevelNum = nextLvl.level
+                                    sentenceIdx = 0
+                                }
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Naik Level! ${nextLvl.shortLabel} (${nextLvl.bandRange}) terbuka.",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = WordGreenInk,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text("Masuk ->", style = MaterialTheme.typography.labelSmall, color = WordGreenInk, fontWeight = FontWeight.Bold)
+                        }
                     }
 
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -797,6 +1038,7 @@ fun PronunciationStudioPanel(
                             LiquidGlassButton(
                                 onClick = {
                                     scaffoldLevel = (scaffoldLevel + 1).coerceAtMost(2)
+                                    showVocabDrawer = false
                                     resetSentenceSession()
                                 },
                                 compact = true,
@@ -818,7 +1060,7 @@ fun PronunciationStudioPanel(
             }
         }
 
-        // 4. Compact Pronunciation DNA Weak-Spot Card (only when user has accumulated real data)
+        // 4. Compact Pronunciation DNA Weak-Spot Card
         val topWeak = dna.topWeakPhonemes(3)
         if (topWeak.isNotEmpty()) {
             BentoTile {
@@ -849,7 +1091,6 @@ private fun KaraokeWordChip(
     activePulseAlpha: Float,
     onClick: () -> Unit
 ) {
-    // Spring pop on Green (CORRECT), Soft Pulse on Orange (CLOSE), Micro Shake on Red (WRONG)
     val popScale by animateFloatAsState(
         targetValue = when (wordState.status) {
             WordMatchStatus.CORRECT -> 1.0f

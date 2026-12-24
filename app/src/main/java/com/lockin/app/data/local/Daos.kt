@@ -173,6 +173,9 @@ interface FocusSessionDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(items: List<FocusSessionEntity>)
+
+    @Query("DELETE FROM focus_sessions")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -243,11 +246,17 @@ interface BlockerDao {
     @Query("SELECT * FROM blocked_attempts ORDER BY timestampEpoch DESC")
     fun observeAttempts(): Flow<List<BlockedAttemptLogEntity>>
 
+    @Query("SELECT * FROM blocked_attempts ORDER BY timestampEpoch DESC")
+    suspend fun getAllAttemptsOnce(): List<BlockedAttemptLogEntity>
+
     @Query("SELECT COUNT(*) FROM blocked_attempts WHERE timestampEpoch >= :sinceEpoch")
     suspend fun countAttemptsSince(sinceEpoch: Long): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun logAttempt(log: BlockedAttemptLogEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAllAttempts(items: List<BlockedAttemptLogEntity>)
 }
 
 @Dao

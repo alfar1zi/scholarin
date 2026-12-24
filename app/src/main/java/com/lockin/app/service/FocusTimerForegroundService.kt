@@ -203,7 +203,9 @@ class FocusTimerForegroundService : Service() {
                 category = cur.category,
                 linkedId = cur.linkedId,
                 mode = cur.mode,
+                startedAtEpoch = cur.startedAtEpoch,
                 endsAtEpoch = 0L,
+                totalSeconds = cur.totalSeconds,
                 blockApps = false
             )
         }
@@ -222,7 +224,9 @@ class FocusTimerForegroundService : Service() {
                 category = cur.category,
                 linkedId = cur.linkedId,
                 mode = cur.mode,
+                startedAtEpoch = cur.startedAtEpoch,
                 endsAtEpoch = targetEndEpochMs,
+                totalSeconds = cur.totalSeconds,
                 blockApps = cur.blockApps
             )
         }

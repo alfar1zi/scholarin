@@ -6,6 +6,7 @@ import androidx.room.withTransaction
 import com.lockin.app.data.local.AchievementEntity
 import com.lockin.app.data.local.AppDatabase
 import com.lockin.app.data.local.BlockedAppRuleEntity
+import com.lockin.app.data.local.BlockedAttemptLogEntity
 import com.lockin.app.data.local.FocusSessionEntity
 import com.lockin.app.data.local.MasteryNodeEntity
 import com.lockin.app.data.local.MockExamSessionEntity
@@ -37,6 +38,7 @@ data class PortableBackupBundle(
     val oralRecordings: List<OralDrillRecordingEntity> = emptyList(),
     val practiceAttempts: List<PracticeAttemptEntity> = emptyList(),
     val blockerRules: List<BlockedAppRuleEntity> = emptyList(),
+    val blockedAttempts: List<BlockedAttemptLogEntity> = emptyList(),
     val mockExamSessions: List<MockExamSessionEntity> = emptyList()
 )
 
@@ -75,6 +77,7 @@ class CloudAccountBackupManager(
             oralRecordings = db.oralRecordingDao().getAllOnce(),
             practiceAttempts = db.practiceAttemptDao().getAllOnce(),
             blockerRules = db.blockerDao().getRulesOnce(),
+            blockedAttempts = db.blockerDao().getAllAttemptsOnce(),
             mockExamSessions = db.mockExamDao().getAllOnce()
         )
     }
@@ -120,6 +123,7 @@ class CloudAccountBackupManager(
                 db.practiceAttemptDao().upsertAll(bundle.practiceAttempts)
             }
             if (bundle.blockerRules.isNotEmpty()) db.blockerDao().upsertAllRules(bundle.blockerRules)
+            if (bundle.blockedAttempts.isNotEmpty()) db.blockerDao().upsertAllAttempts(bundle.blockedAttempts)
             if (bundle.mockExamSessions.isNotEmpty()) db.mockExamDao().upsertAll(bundle.mockExamSessions)
         }
 
@@ -129,8 +133,11 @@ class CloudAccountBackupManager(
         val existingSettings = runCatching { prefs.getCurrentSettings() }.getOrNull()
         val existingGeminiKey = existingSettings?.geminiApiKey.orEmpty()
         val existingGithubToken = existingSettings?.githubToken.orEmpty()
+        val existingStrict = existingSettings?.strictModeEnabled == true
         prefs.restoreSettings(
             bundle.settings.copy(
+                // Never let an older backup JSON silently turn off an already-enabled Strict Mode
+                strictModeEnabled = existingStrict || bundle.settings.strictModeEnabled,
                 geminiApiKey = bundle.settings.geminiApiKey.ifBlank { existingGeminiKey },
                 githubToken = bundle.settings.githubToken.ifBlank { existingGithubToken },
                 lastBackupEpoch = now,

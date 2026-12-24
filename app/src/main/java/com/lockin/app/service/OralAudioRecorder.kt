@@ -80,6 +80,21 @@ class OralAudioRecorder(private val context: Context) {
     @SuppressLint("MissingPermission")
     fun startRecording(): String {
         stopPlayback()
+        // Release any active previous AudioRecord handle synchronously BEFORE probing new mic hardware
+        if (recordingActive.get() || audioRecord != null) {
+            val oldFile = currentFile
+            val oldRec = audioRecord
+            val oldJob = recordJob
+            audioRecord = null
+            recordJob = null
+            currentFile = null
+            recordingActive.set(false)
+            runCatching { oldRec?.stop() }
+            oldJob?.cancel()
+            runCatching { oldRec?.release() }
+            if (oldFile != null) runCatching { oldFile.delete() }
+        }
+
         // Probe universally hardware-supported sample rates (16kHz -> 44.1kHz -> 22.05kHz) and both VOICE_RECOGNITION & MIC sources
         var rec: AudioRecord? = null
         var chosenRate = 16000
@@ -112,11 +127,6 @@ class OralAudioRecorder(private val context: Context) {
         val sampleRate = chosenRate
         val minBuf = chosenMinBuf
         activeSampleRate = sampleRate
-
-        // Clean up any active previous recording before opening a new AudioRecord handle
-        if (recordingActive.get() || audioRecord != null) {
-            discardRecording()
-        }
 
         val outFile = File(audioDir(), "oral_${UUID.randomUUID()}.wav")
         currentFile = outFile
@@ -240,13 +250,14 @@ class OralAudioRecorder(private val context: Context) {
                             waveformBars = bars.toList()
                         )
                     } else if (read < 0) {
+                        recordingActive.set(false)
                         break
                     } else {
                         delay(15L)
                     }
                 }
             } catch (_: Throwable) {
-                // Swallow IO/AudioRecord shutdown errors cleanly
+                recordingActive.set(false)
             } finally {
                 runCatching { pcmOut?.flush() }
                 runCatching { pcmOut?.close() }

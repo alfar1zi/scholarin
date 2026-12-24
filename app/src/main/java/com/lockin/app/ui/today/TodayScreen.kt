@@ -1038,29 +1038,50 @@ fun TodayScreen(
                     )
                 }
 
+                var pendingPlannerStrictSave by remember { mutableStateOf<(() -> Unit)?>(null) }
+
                 LiquidGlassPrimaryButton(
                     onClick = {
-                        // Persist BOTH today & tomorrow drafts if edited, not just active tab
-                        draftByDow.forEach { (dowKey, blocksForDow) ->
-                            vm.saveScheduleTimesForDay(
-                                dayOfWeek = dowKey,
-                                updatedBlocks = blocksForDow,
-                                markPlannedDateIso = if (dowKey == tomorrowDow) tomorrowIso else null
-                            )
+                        val commitSave = {
+                            draftByDow.forEach { (dowKey, blocksForDow) ->
+                                vm.saveScheduleTimesForDay(
+                                    dayOfWeek = dowKey,
+                                    updatedBlocks = blocksForDow,
+                                    markPlannedDateIso = if (dowKey == tomorrowDow) tomorrowIso else null
+                                )
+                            }
+                            if (targetDow !in draftByDow) {
+                                vm.saveScheduleTimesForDay(
+                                    dayOfWeek = targetDow,
+                                    updatedBlocks = draftBlocks,
+                                    markPlannedDateIso = if (plannerDayTab == 1) tomorrowIso else null
+                                )
+                            }
+                            showSchedulePlannerSheet = false
                         }
-                        if (targetDow !in draftByDow) {
-                            vm.saveScheduleTimesForDay(
-                                dayOfWeek = targetDow,
-                                updatedBlocks = draftBlocks,
-                                markPlannedDateIso = if (plannerDayTab == 1) tomorrowIso else null
-                            )
+                        val editedTodayActive = state.settings.strictModeEnabled &&
+                            activeScheduleNow != null &&
+                            (todayDow in draftByDow || targetDow == todayDow)
+                        if (editedTodayActive) {
+                            pendingPlannerStrictSave = commitSave
+                        } else {
+                            commitSave()
                         }
-                        showSchedulePlannerSheet = false
                     },
                     enabled = !hasOverlap,
                     modifier = Modifier.fillMaxWidth().height(50.dp)
                 ) {
                     Text("Simpan Jadwal", color = LockInColors.OnAccent, fontWeight = FontWeight.SemiBold)
+                }
+                pendingPlannerStrictSave?.let { onConfirm ->
+                    com.lockin.app.ui.recap.StrictFrictionConfirmDialog(
+                        actionLabel = "Ubah Jadwal Saat Blok Aktif",
+                        onDismiss = { pendingPlannerStrictSave = null },
+                        onPassed = {
+                            pendingPlannerStrictSave = null
+                            onConfirm()
+                        }
+                    )
                 }
                 Spacer(Modifier.height(6.dp))
             }

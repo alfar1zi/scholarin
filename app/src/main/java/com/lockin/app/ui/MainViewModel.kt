@@ -409,15 +409,22 @@ class MainViewModel(
             db.practiceAttemptDao().deleteAll()
             db.oralRecordingDao().deleteAll()
             db.mockExamDao().deleteAll()
+            db.focusSessionDao().deleteAll()
             db.masteryDao().resetAllProgress()
             prefs.setDiagnosticCompleted(false)
+            prefs.savePronunciationDnaJson("{}")
+            runCatching {
+                File(context.filesDir, "audio").listFiles()?.forEach { f ->
+                    if (f.isFile) f.delete()
+                }
+            }
             ScratchpadDraftStore.clearAll()
             _lastPracticeEval.value = null
             _lastSpeakingAudit.value = null
             _lastLevelUpEvent.value = null
             _aiCoachState.value = AiCoachUiState()
             ScholarinWidgetUpdater.refreshAll(context)
-            statusMsgFlow.value = "Seluruh progress belajar & pemetaan BKT direset ke 0%. Kamu bisa mulai ulang dari awal."
+            statusMsgFlow.value = "Seluruh progress belajar, sesi, DNA pengucapan & BKT direset ke 0%. Kamu bisa mulai ulang dari awal."
             kotlinx.coroutines.withContext(Dispatchers.Main) {
                 onDone?.invoke()
             }
@@ -683,8 +690,11 @@ class MainViewModel(
         if (_appUpdateState.value.checking || _appUpdateState.value.downloading) return
         viewModelScope.launch {
             val now = System.currentTimeMillis()
-            if (silent) {
-                val lastPersistedCheck = runCatching { prefs.getCurrentSettings().lastUpdateCheckEpoch }.getOrDefault(0L)
+            val curSettings = runCatching { prefs.getCurrentSettings() }.getOrNull()
+            val hasPendingDownloadedApk = !curSettings?.pendingUpdateTag.isNullOrBlank() &&
+                !curSettings?.pendingUpdateApkPath.isNullOrBlank()
+            if (silent && !hasPendingDownloadedApk) {
+                val lastPersistedCheck = curSettings?.lastUpdateCheckEpoch ?: 0L
                 if (now - lastPersistedCheck < 6L * 3600_000L) {
                     return@launch
                 }
@@ -693,28 +703,40 @@ class MainViewModel(
                 checking = true,
                 statusMessage = if (silent) _appUpdateState.value.statusMessage else "Mengecek rilis terbaru di GitHub..."
             )
-            runCatching { prefs.setLastUpdateCheckEpoch(now) }
             appUpdateManager.checkLatestRelease()
                 .onSuccess { info ->
+                    // Stamp throttle ONLY on successful network check so offline checks never block for 6h!
+                    runCatching { prefs.setLastUpdateCheckEpoch(now) }
                     if (info != null) {
-                        val settings = runCatching { prefs.getCurrentSettings() }.getOrNull()
                         val persistedApk = withContext(Dispatchers.IO) {
                             appUpdateManager.findVerifiedPendingApk(
                                 info = info,
-                                persistedTag = settings?.pendingUpdateTag.orEmpty(),
-                                persistedPath = settings?.pendingUpdateApkPath.orEmpty()
+                                persistedTag = curSettings?.pendingUpdateTag.orEmpty(),
+                                persistedPath = curSettings?.pendingUpdateApkPath.orEmpty()
                             )
                         }
                         val existingPath = persistedApk?.absolutePath
+                        val canInstallNow = appUpdateManager.canRequestPackageInstalls()
                         _appUpdateState.value = _appUpdateState.value.copy(
                             checking = false,
                             availableUpdate = info,
                             verifiedApkPath = existingPath,
-                            needsInstallPermission = existingPath != null && !appUpdateManager.canRequestPackageInstalls(),
+                            needsInstallPermission = existingPath != null && !canInstallNow,
                             lastCheckedEpoch = now,
                             statusMessage = "Versi baru ${info.tagName} tersedia."
                         )
-                        if (!silent) {
+                        // Auto-resume installer seamlessly after Android 11-15 process restart from granting Unknown Sources!
+                        val liveNow = uiState.value
+                        if (hasPendingDownloadedApk && persistedApk != null && canInstallNow &&
+                            !liveNow.timer.isRunning && !oralMeterFlow.value.isRecording
+                        ) {
+                            _appUpdateState.value = _appUpdateState.value.copy(
+                                statusMessage = "Izin aktif & SHA-256 valid. Melanjutkan pemasangan ${info.tagName}..."
+                            )
+                            appUpdateManager.launchApkInstaller(persistedApk).onFailure { err ->
+                                statusMsgFlow.value = err.message ?: "Gagal membuka pemasang APK."
+                            }
+                        } else if (!silent) {
                             statusMsgFlow.value = "Update ${info.tagName} tersedia. Data dan progres BKT aman."
                         }
                     } else {
@@ -735,7 +757,6 @@ class MainViewModel(
                 .onFailure { err ->
                     _appUpdateState.value = _appUpdateState.value.copy(
                         checking = false,
-                        lastCheckedEpoch = now,
                         statusMessage = if (silent) _appUpdateState.value.statusMessage else (err.message ?: "Gagal mengecek update.")
                     )
                     if (!silent) {
@@ -875,14 +896,17 @@ class MainViewModel(
             if (!UsageStatsQuotaTracker.hasUsageStatsPermission(context)) return@launch
             val summary = runCatching { UsageStatsQuotaTracker.getTodayExternalStudySummary(context) }.getOrNull() ?: return@launch
             externalStudyFlow.value = summary
-            if (summary.totalCreditedMinutes > 0) {
+            // Avoid double-crediting Study Bank while an active Focus Timer is already earning minutes
+            if (summary.totalCreditedMinutes > 0 && !FocusTimerStateHolder.state.value.isRunning) {
                 val (deltaStudyMins, grantedBankSec) = prefs.syncExternalStudyUsage(
                     totalCreditedMinutes = summary.totalCreditedMinutes,
                     summaryText = summary.summaryText
                 )
+                if (deltaStudyMins > 0) {
+                    ScholarinWidgetUpdater.refreshAll(context)
+                }
                 if (notifyIfEarned && deltaStudyMins >= 5 && grantedBankSec >= 60) {
                     statusMsgFlow.value = "Belajar eksternal terdeteksi (+${deltaStudyMins}m: ${summary.summaryText}) -> +${grantedBankSec / 60}m Dompet Sosmed!"
-                    ScholarinWidgetUpdater.refreshAll(context)
                 }
             }
         }
@@ -1125,6 +1149,7 @@ class MainViewModel(
                 )
             )
             busySyncFlow.value = false
+            ScholarinWidgetUpdater.refreshAll(context)
             statusMsgFlow.value = "${v.reason} Kriteria beasiswa diperbarui otomatis."
         }
     }
@@ -1136,6 +1161,7 @@ class MainViewModel(
             if (existing != null && existing.fileUri.isNotBlank()) {
                 runCatching { File(existing.fileUri).delete() }
             }
+            ScholarinWidgetUpdater.refreshAll(context)
         }
     }
 
@@ -1169,6 +1195,7 @@ class MainViewModel(
                 db.scholarshipDao().upsertAll(upserts)
             }
             prefs.saveFeedSync(feedUrl, res.statusText, System.currentTimeMillis())
+            ScholarinWidgetUpdater.refreshAll(context)
             busySyncFlow.value = false
             statusMsgFlow.value = res.statusText
         }
@@ -1451,7 +1478,9 @@ class MainViewModel(
         durationSeconds: Int
     ): AcademicWritingEvaluation {
         val isZeroStart = uiState.value.practiceAttempts.none {
-            it.nodeId in setOf("eng_academic_writing", "eng_writing_academic") && it.difficulty != "DIAGNOSTIC"
+            it.nodeId in setOf("eng_academic_writing", "eng_writing_academic") &&
+                it.difficulty != "DIAGNOSTIC" &&
+                !PatternLearningEngine.isChunkOrStageAttempt(it)
         }
         val eval = AcademicWritingEvaluator.evaluate(prompt, rawText, isZeroStart)
         val chunkBreakdown = PatternLearningEngine.evaluateFullEssayChunkBreakdown(prompt, rawText)
@@ -1828,22 +1857,26 @@ class MainViewModel(
         alignment: LiveAlignmentResult,
         result: PronunciationSentenceResult
     ) {
+        val now = System.currentTimeMillis()
         val currentDna = uiState.value.pronunciationDna
-        val nextDna = PronunciationStudioEngine.mergeAttemptIntoDna(
+        val onCooldown = PronunciationStudioEngine.isRewardOnCooldown(currentDna, sentence.id, now)
+        val baselineIelts = uiState.value.dynamicProfile.verifiedIelts
+        val (nextDna, promoted) = PronunciationStudioEngine.mergeAttemptIntoDna(
             current = currentDna,
             sentence = sentence,
             alignment = alignment,
-            result = result
+            result = result,
+            baselineIelts = baselineIelts,
+            nowEpoch = now
         )
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 prefs.savePronunciationDnaJson(json.encodeToString(nextDna))
             }
             val targetNode = if (sentence.track == PronunciationTrack.ORAL_MATH) "eng_oral_math" else "eng_interview_academic"
-            db.masteryDao().addMinutes(targetNode, 2)
-            if (result.passed) {
+            if (result.passed && !onCooldown) {
+                db.masteryDao().addMinutes(targetNode, 2)
                 val granted = prefs.creditStudyBankFromQuickQuiz()
-                val now = System.currentTimeMillis()
                 db.focusSessionDao().insert(
                     FocusSessionEntity(
                         id = "pron_${UUID.randomUUID().toString().take(8)}",
@@ -1852,14 +1885,17 @@ class MainViewModel(
                         durationSeconds = 90,
                         category = "ENGLISH",
                         linkedId = targetNode,
-                        linkedTitle = "Latihan Ucap: ${sentence.stepTag}",
+                        linkedTitle = "Latihan Ucap ${sentence.level.shortLabel}: ${sentence.stepTag}",
                         mode = "PRONUNCIATION",
                         completed = true
                     )
                 )
                 ScholarinWidgetUpdater.refreshAll(context)
+                val promoText = promoted?.let { " Naik ke ${it.shortLabel} (${it.bandRange})!" }.orEmpty()
                 val bonus = if (granted >= 60) " (+${granted / 60}m Dompet Sosmed)" else ""
-                statusMsgFlow.value = "Pengucapan lulus ${result.overallScore}%!$bonus"
+                statusMsgFlow.value = "Pengucapan lulus ${result.overallScore}%!$promoText$bonus"
+            } else if (result.passed) {
+                statusMsgFlow.value = "Pengucapan lulus ${result.overallScore}%! Coba 'Variasi Baru' untuk klaim menit tambahan."
             } else {
                 statusMsgFlow.value = "Pengucapan ${result.overallScore}%: ketuk kata merah/oranye untuk dengar 0.75x & ulangi."
             }

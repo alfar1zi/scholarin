@@ -18,100 +18,179 @@ data class TtsSpeakerState(
 )
 
 /**
- * Pure offline Android TextToSpeech coach (en-US) with 0.75x slow articulation mode
- * and 1.0x natural mode. Always stopped before SpeechRecognizer opens the mic to prevent echo loops.
+ * Pure offline Android TextToSpeech coach (en-US with UK/EN & local offline voice fallback).
+ * Thread-safe initialization, utteranceId isolation, retry-on-failure, and strict mic-exclusion.
  */
 class PronunciationTtsSpeaker(private val context: Context) {
 
+    private val lock = Any()
     private var tts: TextToSpeech? = null
-    private var pendingSpeak: Pair<String, Float>? = null
+    private var isInitializing = false
+    @Volatile private var pendingSpeak: Pair<String, Float>? = null
+    @Volatile private var activeUtteranceId: String? = null
 
     private val _state = MutableStateFlow(TtsSpeakerState())
     val state: StateFlow<TtsSpeakerState> = _state.asStateFlow()
 
-    @Synchronized
-    private fun ensureInitialized() {
-        if (tts != null) return
-        tts = TextToSpeech(context.applicationContext) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                val engine = tts ?: return@TextToSpeech
-                val langRes = engine.setLanguage(Locale.US)
-                val ok = langRes != TextToSpeech.LANG_MISSING_DATA && langRes != TextToSpeech.LANG_NOT_SUPPORTED
-                engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {
-                        _state.value = _state.value.copy(isSpeaking = true, errorNote = "")
-                    }
+    private fun ensureInitializedLocked() {
+        if (tts != null || isInitializing) return
+        isInitializing = true
+        var createdRef: TextToSpeech? = null
+        val created = TextToSpeech(context.applicationContext) { status ->
+            synchronized(lock) {
+                isInitializing = false
+                val engine = createdRef ?: tts
+                if (status == TextToSpeech.SUCCESS && engine != null) {
+                    tts = engine
+                    val ok = configureOfflineEnglishVoice(engine)
+                    engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {
+                            if (utteranceId != null && utteranceId == activeUtteranceId) {
+                                _state.value = _state.value.copy(isSpeaking = true, errorNote = "")
+                            }
+                        }
 
-                    override fun onDone(utteranceId: String?) {
-                        _state.value = _state.value.copy(isSpeaking = false, activeText = "")
-                    }
+                        override fun onDone(utteranceId: String?) {
+                            if (utteranceId == null || utteranceId == activeUtteranceId) {
+                                activeUtteranceId = null
+                                _state.value = _state.value.copy(isSpeaking = false, activeText = "")
+                            }
+                        }
 
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) {
-                        _state.value = _state.value.copy(isSpeaking = false, activeText = "")
-                    }
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) {
+                            if (utteranceId == null || utteranceId == activeUtteranceId) {
+                                activeUtteranceId = null
+                                _state.value = _state.value.copy(
+                                    isSpeaking = false,
+                                    activeText = "",
+                                    errorNote = "Gagal memutar suara TTS. Pastikan paket suara Inggris (en-US) offline terpasang."
+                                )
+                            }
+                        }
 
-                    override fun onError(utteranceId: String?, errorCode: Int) {
-                        _state.value = _state.value.copy(isSpeaking = false, activeText = "")
+                        override fun onError(utteranceId: String?, errorCode: Int) {
+                            if (utteranceId == null || utteranceId == activeUtteranceId) {
+                                activeUtteranceId = null
+                                val reason = when (errorCode) {
+                                    TextToSpeech.ERROR_NETWORK, TextToSpeech.ERROR_NETWORK_TIMEOUT ->
+                                        "Suara TTS butuh paket offline Inggris (en-US) di Setelan Android."
+                                    TextToSpeech.ERROR_NOT_INSTALLED_YET ->
+                                        "Data suara Inggris sedang diunduh atau belum terpasang."
+                                    else -> "Gagal memutar suara TTS (kode $errorCode)."
+                                }
+                                _state.value = _state.value.copy(isSpeaking = false, activeText = "", errorNote = reason)
+                            }
+                        }
+                    })
+                    _state.value = _state.value.copy(
+                        isReady = ok,
+                        errorNote = if (ok) "" else "Paket suara Inggris (en-US) belum terpasang di pengaturan Text-to-Speech Android."
+                    )
+                    val queued = pendingSpeak
+                    pendingSpeak = null
+                    if (ok && queued != null) {
+                        speakInternalLocked(engine, queued.first, queued.second)
                     }
-                })
-                _state.value = _state.value.copy(
-                    isReady = ok,
-                    errorNote = if (ok) "" else "Paket suara en-US belum terpasang di pengaturan Text-to-Speech Android."
-                )
-                val queued = pendingSpeak
-                pendingSpeak = null
-                if (ok && queued != null) {
-                    speakInternal(queued.first, queued.second)
+                } else {
+                    // Reset tts to null so future taps can retry initialization cleanly
+                    runCatching { engine?.shutdown() }
+                    tts = null
+                    pendingSpeak = null
+                    _state.value = _state.value.copy(
+                        isReady = false,
+                        isSpeaking = false,
+                        errorNote = "Mesin Text-to-Speech Android tidak tersedia. Ketuk lagi untuk mencoba ulang."
+                    )
                 }
-            } else {
-                _state.value = _state.value.copy(
-                    isReady = false,
-                    isSpeaking = false,
-                    errorNote = "Mesin Text-to-Speech Android tidak tersedia di perangkat ini."
-                )
             }
         }
+        createdRef = created
+        if (tts == null && isInitializing) {
+            tts = created
+        }
+    }
+
+    private fun configureOfflineEnglishVoice(engine: TextToSpeech): Boolean {
+        val locales = listOf(Locale.US, Locale.UK, Locale.ENGLISH)
+        for (loc in locales) {
+            val res = runCatching { engine.setLanguage(loc) }.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
+            if (res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED) {
+                // Prefer an installed offline local voice so playback works smoothly without internet
+                runCatching {
+                    val offlineVoice = engine.voices
+                        ?.firstOrNull { v ->
+                            v.locale.language.equals("en", ignoreCase = true) &&
+                                !v.isNetworkConnectionRequired &&
+                                (v.locale.country.equals(loc.country, ignoreCase = true) || loc == Locale.ENGLISH)
+                        }
+                    if (offlineVoice != null) engine.voice = offlineVoice
+                }
+                return true
+            }
+        }
+        return false
     }
 
     fun speak(text: String, rate: Float = 1.0f) {
         val clean = text.trim()
         if (clean.isBlank()) return
         val clampedRate = rate.coerceIn(0.55f, 1.35f)
-        ensureInitialized()
-        if (!_state.value.isReady) {
-            pendingSpeak = clean to clampedRate
-            return
+        synchronized(lock) {
+            if (!_state.value.isReady || tts == null) {
+                // Queue BEFORE ensureInitializedLocked so synchronous init callbacks see it!
+                pendingSpeak = clean to clampedRate
+                ensureInitializedLocked()
+                return
+            }
+            speakInternalLocked(tts!!, clean, clampedRate)
         }
-        speakInternal(clean, clampedRate)
     }
 
-    private fun speakInternal(clean: String, rate: Float) {
-        val engine = tts ?: return
+    private fun speakInternalLocked(engine: TextToSpeech, clean: String, rate: Float) {
         runCatching {
             engine.stop()
             engine.setSpeechRate(rate)
             engine.setPitch(1.0f)
             val id = "scholarin_tts_${UUID.randomUUID()}"
-            _state.value = _state.value.copy(isSpeaking = true, activeRate = rate, activeText = clean, errorNote = "")
-            engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, id)
+            activeUtteranceId = id
+            val rc = engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, id)
+            if (rc == TextToSpeech.ERROR) {
+                activeUtteranceId = null
+                _state.value = _state.value.copy(
+                    isSpeaking = false,
+                    activeText = "",
+                    errorNote = "TTS menolak pemutaran suara. Cek paket suara en-US di Setelan Android."
+                )
+            } else {
+                _state.value = _state.value.copy(isSpeaking = true, activeRate = rate, activeText = clean, errorNote = "")
+            }
         }.onFailure { err ->
-            _state.value = _state.value.copy(isSpeaking = false, errorNote = err.message ?: "Gagal memutar contoh suara.")
+            activeUtteranceId = null
+            _state.value = _state.value.copy(isSpeaking = false, activeText = "", errorNote = err.message ?: "Gagal memutar contoh suara.")
         }
     }
 
     fun stop() {
-        pendingSpeak = null
-        runCatching { tts?.stop() }
-        if (_state.value.isSpeaking) {
-            _state.value = _state.value.copy(isSpeaking = false, activeText = "")
+        synchronized(lock) {
+            pendingSpeak = null
+            activeUtteranceId = null
+            runCatching { tts?.stop() }
+            if (_state.value.isSpeaking) {
+                _state.value = _state.value.copy(isSpeaking = false, activeText = "")
+            }
         }
     }
 
     fun shutdown() {
-        stop()
-        runCatching { tts?.shutdown() }
-        tts = null
-        _state.value = TtsSpeakerState()
+        synchronized(lock) {
+            pendingSpeak = null
+            activeUtteranceId = null
+            isInitializing = false
+            runCatching { tts?.stop() }
+            runCatching { tts?.shutdown() }
+            tts = null
+            _state.value = TtsSpeakerState()
+        }
     }
 }

@@ -581,16 +581,32 @@ fun ScratchpadCanvasDialog(
             text = {
                 Text("Coretanmu tersimpan otomatis untuk soal ini. Pilih Simpan & Tutup agar tetap bisa dilanjutkan lagi nanti, atau Buang untuk menghapus.")
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showExitDialog = false
-                        persistDraft()
-                        analysisResult?.let(onAnalysisComplete)
-                        onDismiss()
-                    }
-                ) { Text("Simpan & Tutup", color = LockInColors.AccentHi, fontWeight = FontWeight.Bold) }
-            },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                if (analyzing) return@TextButton
+                                showExitDialog = false
+                                persistDraft()
+                                if (analysisResult != null) {
+                                    analysisResult?.let(onAnalysisComplete)
+                                    onDismiss()
+                                } else if (strokes.isNotEmpty()) {
+                                    analyzing = true
+                                    val snapshotStrokes = strokes.toList()
+                                    val curErases = erasesCount
+                                    scope.launch {
+                                        val result = analyzeInkWorkflow(snapshotStrokes, curErases, expectedAnswer, solutionSteps, typedUserAnswer)
+                                        analysisResult = result
+                                        onAnalysisComplete(result)
+                                        analyzing = false
+                                        onDismiss()
+                                    }
+                                } else {
+                                    onDismiss()
+                                }
+                            }
+                        ) { Text("Simpan & Tutup", color = LockInColors.AccentHi, fontWeight = FontWeight.Bold) }
+                    },
             dismissButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(

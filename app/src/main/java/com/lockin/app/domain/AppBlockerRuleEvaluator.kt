@@ -338,7 +338,15 @@ object AppBlockerRuleEvaluator {
             )
         }
 
-        // 4. Even when Study Bank is OFF, explicitly block Shorts / Browser Socials if user enabled their guard during quota
+        // 4. Even when Study Bank is OFF, explicitly block YouTube Shorts & Browser Socials when their guard toggle is ON!
+        if (isVirtualSocialTarget) {
+            return BlockEvaluationResult(
+                shouldBlock = true,
+                reason = if (isYoutubeShorts) BlockDecisionReason.YOUTUBE_SHORTS else BlockDecisionReason.BROWSER_SOCIAL,
+                targetLabelOverride = labelOverride
+            )
+        }
+
         if (settings.enforceDailyQuota && rule != null) {
             val usedMinutes = todayUsageMinutesByPackage[packageName] ?: 0
             if (usedMinutes >= rule.dailyLimitMinutes) {
