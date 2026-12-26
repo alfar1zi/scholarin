@@ -83,7 +83,10 @@ data class DailyVibeWidgetData(
     val nextWindowLabel: String,
     val mood: WidgetMascotMood,
     val moodLine: String,
-    val focusHeadline: String
+    val focusHeadline: String,
+    val todayDoneBlocks: Int = 0,
+    val todayTotalBlocks: Int = 0,
+    val liveBlockTitle: String = ""
 )
 
 /**
@@ -399,28 +402,46 @@ object WidgetDataAggregator {
         val todayBlocks = schedules
             .filter { it.dayOfWeek == today.dayOfWeek.value && it.isEnabled }
             .sortedBy { it.startMinuteOfDay }
-        val activeOrNext = todayBlocks.firstOrNull { (it.startMinuteOfDay + it.durationMinutes) > nowMinute }
-        val nextWindow = if (activeOrNext != null) {
-            val h = activeOrNext.startMinuteOfDay / 60
-            val m = activeOrNext.startMinuteOfDay % 60
-            String.format("%02d:%02d WIB", h, m)
-        } else {
-            "Bebas / Extra"
+        val completedIds = if (settings.completedScheduleDateWib == today.toString()) {
+            settings.completedScheduleIdsCsv.split(',').map { it.trim() }.filter { it.isNotBlank() }.toSet()
+        } else emptySet()
+        val doneCount = todayBlocks.count { it.id in completedIds }
+        val totalCount = todayBlocks.size
+        val liveBlock = todayBlocks.firstOrNull {
+            it.id !in completedIds &&
+                nowMinute in it.startMinuteOfDay until (it.startMinuteOfDay + it.durationMinutes)
+        }
+
+        val activeOrNext = liveBlock ?: todayBlocks.firstOrNull {
+            it.id !in completedIds && (it.startMinuteOfDay + it.durationMinutes) > nowMinute
+        }
+        val nextWindow = when {
+            totalCount > 0 && doneCount >= totalCount -> "$doneCount/$totalCount beres!"
+            liveBlock != null -> "LIVE · ${liveBlock.startMinuteOfDay / 60}:${String.format("%02d", liveBlock.startMinuteOfDay % 60)}"
+            activeOrNext != null -> {
+                val h = activeOrNext.startMinuteOfDay / 60
+                val m = activeOrNext.startMinuteOfDay % 60
+                String.format("%02d:%02d WIB", h, m)
+            }
+            else -> "Bebas / Extra"
         }
 
         val mood = when {
-            todayMinutes >= 60 -> WidgetMascotMood.CROWN_SLAY
-            todayMinutes >= 20 -> WidgetMascotMood.LOCKED_IN
+            (totalCount > 0 && doneCount >= totalCount) || todayMinutes >= 60 -> WidgetMascotMood.CROWN_SLAY
+            todayMinutes >= 20 || doneCount > 0 -> WidgetMascotMood.LOCKED_IN
             todayMinutes > 0 || streak > 0 -> WidgetMascotMood.WARMING_UP
             else -> WidgetMascotMood.SLEEPY_START
         }
-        val moodLine = when (mood) {
-            WidgetMascotMood.CROWN_SLAY -> "slay! target tembus"
-            WidgetMascotMood.LOCKED_IN -> "lagi on fire!"
-            WidgetMascotMood.WARMING_UP -> "gas 1 sesi lagi"
-            WidgetMascotMood.SLEEPY_START -> "yuk mulai 15m!"
+        val moodLine = when {
+            totalCount > 0 && doneCount >= totalCount -> "todo beres semua!"
+            liveBlock != null -> "lagi jam belajar!"
+            mood == WidgetMascotMood.CROWN_SLAY -> "slay! target tembus"
+            mood == WidgetMascotMood.LOCKED_IN -> "lagi on fire!"
+            mood == WidgetMascotMood.WARMING_UP -> "gas 1 sesi lagi"
+            else -> "yuk mulai 15m!"
         }
-        val headline = plan.topFocusNode?.title?.substringAfter(": ")?.substringBefore(" (")?.trim()
+        val headline = liveBlock?.title?.substringBefore(" (")?.trim()
+            ?: plan.topFocusNode?.title?.substringAfter(": ")?.substringBefore(" (")?.trim()
             ?: "Aljabar & Fondasi"
 
         return DailyVibeWidgetData(
@@ -430,7 +451,10 @@ object WidgetDataAggregator {
             nextWindowLabel = nextWindow,
             mood = mood,
             moodLine = moodLine,
-            focusHeadline = headline
+            focusHeadline = headline,
+            todayDoneBlocks = doneCount,
+            todayTotalBlocks = totalCount,
+            liveBlockTitle = liveBlock?.title.orEmpty()
         )
     }
 

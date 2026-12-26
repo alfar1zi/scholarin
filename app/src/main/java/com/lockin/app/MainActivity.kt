@@ -459,5 +459,11 @@ private fun LockInRoot(
                 }
             )
         }
+
+        val celebration by vm.celebrationEvent.collectAsStateWithLifecycle()
+        com.lockin.app.ui.components.ScholarinConfettiOverlay(
+            trigger = celebration,
+            onDismiss = { vm.dismissCelebration() }
+        )
     }
 }

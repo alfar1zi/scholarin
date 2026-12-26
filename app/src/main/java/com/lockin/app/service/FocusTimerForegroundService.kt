@@ -308,6 +308,20 @@ class FocusTimerForegroundService : Service() {
                     com.lockin.app.widget.ScholarinWidgetUpdater.refreshAll(this@FocusTimerForegroundService)
                 }
                 if (completed) {
+                    runCatching {
+                        val todayWib = java.time.ZonedDateTime.now(com.lockin.app.domain.WibTimeConverter.WIB_ZONE).toLocalDate()
+                        val todayIso = todayWib.toString()
+                        val todayDow = todayWib.dayOfWeek.value
+                        val enabledToday = db.scheduleDao().getEnabledOnce().filter { it.dayOfWeek == todayDow }
+                        val matching = enabledToday.firstOrNull {
+                            (cur.linkedId.isNotBlank() && it.linkedId == cur.linkedId) ||
+                                it.title.equals(cur.title, ignoreCase = true)
+                        }
+                        if (matching != null) {
+                            prefs.markScheduleBlockCompleted(matching.id, todayIso)
+                            com.lockin.app.widget.ScholarinWidgetUpdater.refreshAll(this@FocusTimerForegroundService)
+                        }
+                    }
                     notifyCompleted(cur.title, elapsedSeconds / 60, earnedBankSec)
                 }
             }

@@ -850,7 +850,7 @@ fun BentoTile(
         label = "tilePressScale"
     )
     val elev by animateDpAsState(
-        targetValue = if (pressed && onClick != null) 3.dp else 10.dp,
+        targetValue = if (pressed && onClick != null) 3.dp else 12.dp,
         animationSpec = tween(durationMillis = 120, easing = EmilEaseOut),
         label = "tileElev"
     )
@@ -1404,16 +1404,19 @@ fun StatusPill(
     fg: Color = LockInColors.AccentHi,
     bg: Color = LockInColors.AccentBg
 ) {
+    val pillShape = RoundedCornerShape(999.dp)
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
+            .clip(pillShape)
             .background(bg)
-            .padding(horizontal = 9.dp, vertical = 4.dp)
+            .border(0.75.dp, fg.copy(alpha = 0.18f), pillShape)
+            .padding(horizontal = 10.dp, vertical = 4.dp)
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
             color = fg,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             softWrap = false
         )

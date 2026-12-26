@@ -76,7 +76,9 @@ data class LockInSettings(
     val geminiApiKey: String = "",
     val mathSymbolMode: Boolean = true,
     val blockNotesJson: String = "{}",
-    val pronunciationDnaJson: String = "{}"
+    val pronunciationDnaJson: String = "{}",
+    val completedScheduleDateWib: String = "",
+    val completedScheduleIdsCsv: String = ""
 )
 
 class LockInPreferences(private val context: Context) {
@@ -140,6 +142,8 @@ class LockInPreferences(private val context: Context) {
         val MATH_SYMBOL_MODE = booleanPreferencesKey("math_symbol_mode")
         val BLOCK_NOTES_JSON = stringPreferencesKey("block_notes_json")
         val PRONUNCIATION_DNA_JSON = stringPreferencesKey("pronunciation_dna_json")
+        val COMPLETED_SCHEDULE_DATE_WIB = stringPreferencesKey("completed_schedule_date_wib")
+        val COMPLETED_SCHEDULE_IDS_CSV = stringPreferencesKey("completed_schedule_ids_csv")
     }
 
     val settingsFlow: Flow<LockInSettings> = context.lockInDataStore.data.map { prefs ->
@@ -202,7 +206,9 @@ class LockInPreferences(private val context: Context) {
             geminiApiKey = prefs[Keys.GEMINI_API_KEY] ?: "",
             mathSymbolMode = prefs[Keys.MATH_SYMBOL_MODE] ?: true,
             blockNotesJson = prefs[Keys.BLOCK_NOTES_JSON] ?: "{}",
-            pronunciationDnaJson = prefs[Keys.PRONUNCIATION_DNA_JSON] ?: "{}"
+            pronunciationDnaJson = prefs[Keys.PRONUNCIATION_DNA_JSON] ?: "{}",
+            completedScheduleDateWib = prefs[Keys.COMPLETED_SCHEDULE_DATE_WIB] ?: "",
+            completedScheduleIdsCsv = prefs[Keys.COMPLETED_SCHEDULE_IDS_CSV] ?: ""
         )
     }
 
@@ -446,6 +452,57 @@ class LockInPreferences(private val context: Context) {
         }
     }
 
+    suspend fun toggleCompletedScheduleBlock(blockId: String, todayWibIso: String): Set<String> {
+        var result: Set<String> = emptySet()
+        context.lockInDataStore.edit { prefs ->
+            val currentDate = prefs[Keys.COMPLETED_SCHEDULE_DATE_WIB].orEmpty()
+            val curSet = if (currentDate == todayWibIso) {
+                prefs[Keys.COMPLETED_SCHEDULE_IDS_CSV].orEmpty()
+                    .split(',')
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .toMutableSet()
+            } else {
+                mutableSetOf()
+            }
+            if (!curSet.add(blockId)) {
+                curSet.remove(blockId)
+            }
+            prefs[Keys.COMPLETED_SCHEDULE_DATE_WIB] = todayWibIso
+            prefs[Keys.COMPLETED_SCHEDULE_IDS_CSV] = curSet.joinToString(",")
+            result = curSet.toSet()
+        }
+        return result
+    }
+
+    suspend fun markScheduleBlockCompleted(blockId: String, todayWibIso: String): Set<String> {
+        var result: Set<String> = emptySet()
+        context.lockInDataStore.edit { prefs ->
+            val currentDate = prefs[Keys.COMPLETED_SCHEDULE_DATE_WIB].orEmpty()
+            val curSet = if (currentDate == todayWibIso) {
+                prefs[Keys.COMPLETED_SCHEDULE_IDS_CSV].orEmpty()
+                    .split(',')
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .toMutableSet()
+            } else {
+                mutableSetOf()
+            }
+            curSet.add(blockId)
+            prefs[Keys.COMPLETED_SCHEDULE_DATE_WIB] = todayWibIso
+            prefs[Keys.COMPLETED_SCHEDULE_IDS_CSV] = curSet.joinToString(",")
+            result = curSet.toSet()
+        }
+        return result
+    }
+
+    suspend fun clearCompletedScheduleToday() {
+        context.lockInDataStore.edit { prefs ->
+            prefs[Keys.COMPLETED_SCHEDULE_DATE_WIB] = ""
+            prefs[Keys.COMPLETED_SCHEDULE_IDS_CSV] = ""
+        }
+    }
+
     suspend fun saveGitHubSync(
         username: String,
         token: String,
@@ -550,6 +607,10 @@ class LockInPreferences(private val context: Context) {
             }
             if (snapshot.pronunciationDnaJson.isNotBlank() && snapshot.pronunciationDnaJson != "{}") {
                 it[Keys.PRONUNCIATION_DNA_JSON] = snapshot.pronunciationDnaJson
+            }
+            if (snapshot.completedScheduleDateWib.isNotBlank()) {
+                it[Keys.COMPLETED_SCHEDULE_DATE_WIB] = snapshot.completedScheduleDateWib
+                it[Keys.COMPLETED_SCHEDULE_IDS_CSV] = snapshot.completedScheduleIdsCsv
             }
         }
     }

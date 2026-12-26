@@ -80,6 +80,7 @@ fun DiagnosticPlacementDialog(
     var speakingLevelIdx by rememberSaveable { mutableIntStateOf(1) }
     var summary by remember { mutableStateOf<DiagnosticResultSummary?>(null) }
     var showExitConfirm by remember { mutableStateOf(false) }
+    var placementCelebration by remember { mutableStateOf<CelebrationTrigger?>(null) }
 
     fun syncSaveableStemMaps() {
         savedAnswersFlat = stemAnswers.entries.joinToString("\u001E") { "${it.key}\u001F${it.value}" }
@@ -95,6 +96,12 @@ fun DiagnosticPlacementDialog(
                 speakingLevelIndex = speakingLevelIdx,
                 stemConfidences = stemConfidences.toMap(),
                 stemDurationsSec = stemDurationsSec.toMap()
+            )
+            placementCelebration = CelebrationTrigger(
+                title = "Pemetaan Awal Selesai!",
+                subtitle = "Rute belajarmu sekarang sudah terkalibrasi sesuai kemampuan aslimu.",
+                badgeText = "Siap Mulai",
+                isGrand = true
             )
         }
     }
@@ -435,9 +442,49 @@ fun DiagnosticPlacementDialog(
                                         "YAKIN_TAPI_SALAH" -> LockInColors.UrgentBg
                                         else -> LockInColors.AccentBg
                                     }
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                        Text(probe.problem.topicLabel, style = MaterialTheme.typography.bodyMedium, color = LockInColors.Ink, modifier = Modifier.weight(1f))
-                                        StatusPill(text = pillLabel, fg = pillFg, bg = pillBg)
+                                    var expandedProbe by remember(probe.id) { mutableStateOf(false) }
+                                    val userAns = stemAnswers[probe.id].orEmpty().ifBlank { "(kosong)" }
+                                    val expectedAns = probe.problem.expectedNumericAnswer?.let {
+                                        if (kotlin.math.abs(it - it.toLong()) < 1e-6) it.toLong().toString() else it.toString()
+                                    } ?: probe.problem.acceptedTextAnswers.firstOrNull().orEmpty()
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(LockInColors.Bg)
+                                            .clickable { expandedProbe = !expandedProbe }
+                                            .padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                            Text(probe.problem.topicLabel, style = MaterialTheme.typography.titleSmall, color = LockInColors.Ink, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                            StatusPill(text = pillLabel, fg = pillFg, bg = pillBg)
+                                        }
+                                        MathRichText(
+                                            text = probe.problem.question,
+                                            symbolMode = true,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = LockInColors.Ink
+                                        )
+                                        Text(
+                                            text = "Jawabanmu: $userAns  ·  Kunci: $expectedAns",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = LockInColors.Muted
+                                        )
+                                        if (expandedProbe && probe.problem.solutionSteps.isNotEmpty()) {
+                                            VisualMathStepper(
+                                                steps = probe.problem.solutionSteps,
+                                                symbolMode = true,
+                                                initiallyExpandedAll = true
+                                            )
+                                        } else {
+                                            Text(
+                                                text = "Ketuk untuk pembahasan visual ->",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = LockInColors.Accent,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
                                     }
                                 }
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -493,6 +540,10 @@ fun DiagnosticPlacementDialog(
                 }
             }
         }
+        ScholarinConfettiOverlay(
+            trigger = placementCelebration,
+            onDismiss = { placementCelebration = null }
+        )
     }
 
     if (showExitConfirm) {

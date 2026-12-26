@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.lockin.app.R
+import com.lockin.app.domain.HumanLabelMapper
 import com.lockin.app.domain.MockExamForensicReport
 import com.lockin.app.domain.MockQuestionItem
 import com.lockin.app.domain.PromotionExamEngine
@@ -94,6 +95,7 @@ fun ScholarshipMockExamDialog(
     var examStartEpoch by remember { mutableLongStateOf(0L) }
     var finalReport by remember { mutableStateOf<MockExamForensicReport?>(null) }
     var showFinishConfirm by remember { mutableStateOf(false) }
+    var examCelebration by remember { mutableStateOf<CelebrationTrigger?>(null) }
 
     // Key ONLY on phase (not currentIndex!) so switching questions NEVER resets the 1s tick
     LaunchedEffect(phase) {
@@ -116,6 +118,14 @@ fun ScholarshipMockExamDialog(
                     )
                     finalReport = rep
                     phase = 2
+                    if (rep.verdict != "BELUM_LULUS") {
+                        examCelebration = CelebrationTrigger(
+                            title = if (rep.verdict == "LULUS_KOMPETITIF") "Lulus Kompetitif! ${rep.scorePercent}%" else "Lulus Ujian! ${rep.scorePercent}%",
+                            subtitle = "${rep.correctCount}/${rep.totalQuestions} benar · ${activeBlueprint.shortBadge}",
+                            badgeText = HumanLabelMapper.examVerdictLabel(rep.verdict),
+                            isGrand = rep.verdict == "LULUS_KOMPETITIF"
+                        )
+                    }
                     onReportFinished(rep)
                 }
             }
@@ -373,7 +383,7 @@ fun ScholarshipMockExamDialog(
                                             fontWeight = FontWeight.Bold
                                         )
                                         StatusPill(
-                                            text = rep.verdict.replace('_', ' '),
+                                            text = HumanLabelMapper.examVerdictLabel(rep.verdict),
                                             fg = if (isGood) LockInColors.Good else if (isBorder) LockInColors.Amber else LockInColors.Urgent,
                                             bg = if (isGood) LockInColors.GoodBg else if (isBorder) LockInColors.AmberBg else LockInColors.UrgentBg
                                         )
@@ -382,20 +392,35 @@ fun ScholarshipMockExamDialog(
                                     Text("Sebaran Kesulitan: ${PromotionExamEngine.buildDifficultySummary(rep)}", style = MaterialTheme.typography.labelMedium, color = LockInColors.AccentHi)
                                     Text("Tempo: ${rep.pacingNote}", style = MaterialTheme.typography.bodySmall, color = LockInColors.Muted)
                                     if (rep.fatalErrorPatterns.isNotEmpty()) {
-                                        Text("Pola Error Dominan: ${rep.fatalErrorPatterns.joinToString()}", style = MaterialTheme.typography.labelMedium, color = LockInColors.Urgent)
+                                        val friendlyPatterns = rep.fatalErrorPatterns.map { pat ->
+                                            val code = pat.substringBefore(" (").trim()
+                                            val suffix = if (pat.contains(" (")) " (${pat.substringAfter(" (")}" else ""
+                                            HumanLabelMapper.errorTagLabel(code) + suffix
+                                        }
+                                        Text("Pola Error Dominan: ${friendlyPatterns.joinToString()}", style = MaterialTheme.typography.labelMedium, color = LockInColors.Urgent)
                                     }
-                                    Text("Aksi Rekursif: ${rep.prescription}", style = MaterialTheme.typography.labelMedium, color = LockInColors.AccentHi)
+                                    Text("Aksi Berikutnya: ${rep.prescription}", style = MaterialTheme.typography.labelMedium, color = LockInColors.AccentHi)
                                 }
                             }
                             Text("Bedah Soal per Soal", style = MaterialTheme.typography.titleMedium, color = LockInColors.Ink)
                             rep.records.forEach { rec ->
+                                val probObj = questions.firstOrNull { it.index == rec.questionIndex }?.problem
+                                val qText = rec.questionText.ifBlank { probObj?.question.orEmpty() }
+                                val stepsList = rec.solutionSteps.ifEmpty { probObj?.solutionSteps.orEmpty() }
+                                var showCorrectSteps by remember(rec.questionIndex) { mutableStateOf(!rec.evaluation.isCorrect) }
+
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(if (rec.evaluation.isCorrect) LockInColors.GoodBg else LockInColors.UrgentBg)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(if (rec.evaluation.isCorrect) LockInColors.GoodBg.copy(alpha = 0.65f) else LockInColors.UrgentBg.copy(alpha = 0.72f))
+                                        .border(
+                                            1.dp,
+                                            if (rec.evaluation.isCorrect) LockInColors.Good.copy(alpha = 0.22f) else LockInColors.Urgent.copy(alpha = 0.25f),
+                                            RoundedCornerShape(16.dp)
+                                        )
                                         .padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -406,39 +431,104 @@ fun ScholarshipMockExamDialog(
                                             "#${rec.questionIndex} · ${rec.topicLabel}",
                                             style = MaterialTheme.typography.labelMedium,
                                             color = LockInColors.Ink,
-                                            fontWeight = FontWeight.SemiBold,
+                                            fontWeight = FontWeight.Bold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f)
                                         )
                                         Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            if (rec.evaluation.isCorrect) "BENAR (${rec.durationSeconds}d)" else "${rec.evaluation.errorTag} (${rec.durationSeconds}d)",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (rec.evaluation.isCorrect) LockInColors.Good else LockInColors.Urgent,
-                                            fontWeight = FontWeight.Bold
+                                        StatusPill(
+                                            text = if (rec.evaluation.isCorrect) "Benar · ${rec.durationSeconds}d" else "${HumanLabelMapper.errorTagLabel(rec.evaluation.errorTag)} · ${rec.durationSeconds}d",
+                                            fg = if (rec.evaluation.isCorrect) LockInColors.Good else LockInColors.Urgent,
+                                            bg = LockInColors.SurfacePure
                                         )
                                     }
-                                    Text(
-                                        "Jawabanmu: ${rec.userAnswer}  |  Kunci: ${rec.expectedDisplay}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = LockInColors.Ink
-                                    )
-                                    if (!rec.evaluation.isCorrect) {
+
+                                    // Full original question shown clearly on every exam record!
+                                    if (qText.isNotBlank()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(LockInColors.SurfacePure)
+                                                .border(0.75.dp, LockInColors.Hairline, RoundedCornerShape(12.dp))
+                                                .padding(10.dp)
+                                        ) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Text("Soal", style = MaterialTheme.typography.labelSmall, color = LockInColors.Muted, fontWeight = FontWeight.SemiBold)
+                                                MathRichText(
+                                                    text = qText,
+                                                    symbolMode = symbolMode,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = LockInColors.Ink
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    // Clean 2-column comparison: Jawabanmu vs Kunci Benar
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(LockInColors.SurfacePure)
+                                                .padding(horizontal = 10.dp, vertical = 7.dp)
+                                        ) {
+                                            Text("Jawabanmu", style = MaterialTheme.typography.labelSmall, color = LockInColors.Muted)
+                                            MathRichText(
+                                                text = rec.userAnswer,
+                                                symbolMode = symbolMode,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = if (rec.evaluation.isCorrect) LockInColors.Good else LockInColors.Urgent,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(LockInColors.SurfacePure)
+                                                .padding(horizontal = 10.dp, vertical = 7.dp)
+                                        ) {
+                                            Text("Kunci Benar", style = MaterialTheme.typography.labelSmall, color = LockInColors.Muted)
+                                            MathRichText(
+                                                text = rec.expectedDisplay,
+                                                symbolMode = symbolMode,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = LockInColors.Good,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+
+                                    if (!rec.evaluation.isCorrect && rec.evaluation.diagnosticFeedback.isNotBlank()) {
                                         MathRichText(
                                             text = rec.evaluation.diagnosticFeedback,
                                             symbolMode = symbolMode,
                                             style = MaterialTheme.typography.bodySmall,
                                             color = LockInColors.Muted
                                         )
-                                        val probObj = questions.firstOrNull { it.index == rec.questionIndex }?.problem
-                                        probObj?.solutionSteps?.take(4)?.forEach { step ->
-                                            MathRichText(
-                                                text = step,
+                                    }
+
+                                    if (stepsList.isNotEmpty()) {
+                                        if (showCorrectSteps) {
+                                            VisualMathStepper(
+                                                steps = stepsList,
                                                 symbolMode = symbolMode,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = LockInColors.Ink
+                                                initiallyExpandedAll = true
                                             )
+                                        } else {
+                                            LiquidGlassButton(
+                                                onClick = { showCorrectSteps = true },
+                                                compact = true,
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text("Lihat Pembahasan Visual", style = MaterialTheme.typography.labelSmall, color = LockInColors.AccentHi, fontWeight = FontWeight.SemiBold)
+                                            }
                                         }
                                     }
                                 }
@@ -454,6 +544,10 @@ fun ScholarshipMockExamDialog(
                 }
                 Spacer(Modifier.height(16.dp))
             }
+            ScholarinConfettiOverlay(
+                trigger = examCelebration,
+                onDismiss = { examCelebration = null }
+            )
         }
     }
 
@@ -477,6 +571,14 @@ fun ScholarshipMockExamDialog(
                         )
                         finalReport = rep
                         phase = 2
+                        if (rep.verdict != "BELUM_LULUS") {
+                            examCelebration = CelebrationTrigger(
+                                title = if (rep.verdict == "LULUS_KOMPETITIF") "Lulus Kompetitif! ${rep.scorePercent}%" else "Lulus Ujian! ${rep.scorePercent}%",
+                                subtitle = "${rep.correctCount}/${rep.totalQuestions} benar · ${activeBlueprint.shortBadge}",
+                                badgeText = HumanLabelMapper.examVerdictLabel(rep.verdict),
+                                isGrand = rep.verdict == "LULUS_KOMPETITIF"
+                            )
+                        }
                         onReportFinished(rep)
                     }
                 ) { Text("Kumpulkan", color = LockInColors.AccentHi, fontWeight = FontWeight.Bold) }

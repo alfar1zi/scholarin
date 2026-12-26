@@ -421,8 +421,8 @@ fun MasteryScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    StatusPill(node.pillar)
-                    StatusPill(bkt?.status ?: node.stage, fg = LockInColors.AccentHi, bg = LockInColors.AccentBg)
+                    StatusPill(com.lockin.app.domain.HumanLabelMapper.pillarLabel(node.pillar))
+                    StatusPill(com.lockin.app.domain.HumanLabelMapper.masteryStageLabel(bkt?.status ?: node.stage), fg = LockInColors.AccentHi, bg = LockInColors.AccentBg)
                 }
                 Text(node.title, style = MaterialTheme.typography.titleLarge, color = LockInColors.Ink)
                 Text(node.description, style = MaterialTheme.typography.bodyMedium, color = LockInColors.Muted)

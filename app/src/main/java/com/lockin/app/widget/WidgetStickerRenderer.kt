@@ -447,7 +447,13 @@ object WidgetStickerRenderer {
             textSize = 18f
             typeface = tfMed
         }
-        c.drawText("Hari ini ${data.todayMinutes}m · ${data.nextWindowLabel}", 38f, 326f, metaP)
+        val todoBadge = when {
+            data.todayTotalBlocks > 0 && data.todayDoneBlocks >= data.todayTotalBlocks -> "✓ ${data.todayDoneBlocks}/${data.todayTotalBlocks} BERES!"
+            data.liveBlockTitle.isNotBlank() -> "LIVE · ${data.todayDoneBlocks}/${data.todayTotalBlocks}"
+            data.todayTotalBlocks > 0 -> "Todo ${data.todayDoneBlocks}/${data.todayTotalBlocks}"
+            else -> "${data.todayMinutes}m hari ini"
+        }
+        c.drawText("$todoBadge · ${data.nextWindowLabel}", 38f, 326f, metaP)
 
         // 8. Gen-Z Sparkles around mascot & ring
         drawSparkle(c, 38f, 84f, 10f, Color.parseColor("#E3B24C"))

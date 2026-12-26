@@ -110,6 +110,7 @@ import com.lockin.app.ui.components.SegmentedPillBar
 import com.lockin.app.ui.components.StatusPill
 import com.lockin.app.ui.components.StemMicroCheckpointsCard
 import com.lockin.app.ui.components.SubjectDotLabel
+import com.lockin.app.ui.components.VisualMathStepper
 import com.lockin.app.ui.components.warmSageSwitchColors
 import com.lockin.app.ui.theme.LockInColors
 import java.time.ZonedDateTime
@@ -2407,12 +2408,25 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                         )
                     }
                 }
-                MathRichText(
-                    text = displayQuiz.question,
-                    symbolMode = state.settings.mathSymbolMode,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = LockInColors.Muted
-                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(LockInColors.Bg)
+                        .border(0.85.dp, LockInColors.Hairline, RoundedCornerShape(14.dp))
+                        .padding(12.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("Soal", style = MaterialTheme.typography.labelSmall, color = LockInColors.Muted, fontWeight = FontWeight.SemiBold)
+                        MathRichText(
+                            text = displayQuiz.question,
+                            symbolMode = state.settings.mathSymbolMode,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = LockInColors.Ink,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
                 lastLevelUpEvent?.let { evUp ->
                     val evTargetNodeId = evUp.unlockedNodeId ?: displayQuiz.nodeId
                     val evSkill = bktById[evTargetNodeId] ?: activeQuizSkill
@@ -2457,63 +2471,54 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                     }
                 }
                 displayEval?.takeIf { lastAnswerCorrect != null }?.let { ev ->
+                    var showDetailedAutopsy by remember(displayQuiz.id) { mutableStateOf(false) }
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(16.dp))
                             .background(if (ev.isCorrect) LockInColors.GoodBg else LockInColors.UrgentBg)
+                            .border(
+                                1.dp,
+                                if (ev.isCorrect) LockInColors.Good.copy(alpha = 0.22f) else LockInColors.Urgent.copy(alpha = 0.25f),
+                                RoundedCornerShape(16.dp)
+                            )
                             .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         if (ev.errorTag.isNotBlank()) {
-                            Text(
-                                text = "Diagnosis: ${ev.errorTag.replace('_', ' ')}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (ev.isCorrect) LockInColors.Good else LockInColors.Urgent,
-                                fontWeight = FontWeight.SemiBold
+                            StatusPill(
+                                text = com.lockin.app.domain.HumanLabelMapper.errorTagLabel(ev.errorTag),
+                                fg = if (ev.isCorrect) LockInColors.Good else LockInColors.Urgent,
+                                bg = LockInColors.SurfacePure
                             )
                         }
                         Text(ev.diagnosticFeedback, style = MaterialTheme.typography.bodySmall, color = LockInColors.Ink)
-                        if (ev.crossCheckAlerts.isNotEmpty()) {
-                            Spacer(Modifier.height(4.dp))
+                        if (ev.crossCheckAlerts.isNotEmpty() || ev.processInefficiencies.isNotEmpty() || ev.autopsyAngles.isNotEmpty()) {
                             Text(
-                                text = "Peringatan Cross-Check & Pola Kronis:",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = LockInColors.Urgent,
-                                fontWeight = FontWeight.Bold
-                            )
-                            ev.crossCheckAlerts.forEach { alert ->
-                                Text("! $alert", style = MaterialTheme.typography.bodySmall, color = LockInColors.Ink)
-                            }
-                        }
-                        if (ev.processInefficiencies.isNotEmpty()) {
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = "Catatan Detail Proses:",
+                                text = if (showDetailedAutopsy) "Sembunyikan bedah detail" else "Lihat bedah detail (${ev.crossCheckAlerts.size + ev.processInefficiencies.size + ev.autopsyAngles.size} catatan)",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = LockInColors.AccentHi,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { showDetailedAutopsy = !showDetailedAutopsy }
+                                    .padding(vertical = 2.dp)
                             )
-                            ev.processInefficiencies.forEach { pNote ->
-                                Text("• $pNote", style = MaterialTheme.typography.bodySmall, color = LockInColors.Ink)
-                            }
-                        }
-                        if (ev.autopsyAngles.isNotEmpty()) {
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = "Bedah 5 Sudut Jawaban:",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = LockInColors.AccentHi,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            ev.autopsyAngles.forEach { angle ->
-                                Text(angle, style = MaterialTheme.typography.bodySmall, color = LockInColors.Muted)
+                            if (showDetailedAutopsy) {
+                                ev.crossCheckAlerts.forEach { alert ->
+                                    Text("! $alert", style = MaterialTheme.typography.bodySmall, color = LockInColors.Urgent)
+                                }
+                                ev.processInefficiencies.forEach { pNote ->
+                                    Text("• $pNote", style = MaterialTheme.typography.bodySmall, color = LockInColors.Ink)
+                                }
+                                ev.autopsyAngles.forEach { angle ->
+                                    Text(angle, style = MaterialTheme.typography.bodySmall, color = LockInColors.Muted)
+                                }
                             }
                         }
                         if (ev.nextTargetPrescription.isNotBlank()) {
-                            Spacer(Modifier.height(4.dp))
                             Text(
-                                text = "Aksi Berikutnya: ${ev.nextTargetPrescription}",
+                                text = "Aksi: ${ev.nextTargetPrescription}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = LockInColors.Muted,
                                 fontWeight = FontWeight.Medium
@@ -2521,43 +2526,18 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                         }
                     }
                 }
-                if (displayQuiz.firstPrincipleIntro.isNotBlank()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(LockInColors.AccentBg)
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("Prinsip Dasar (First Principles)", style = MaterialTheme.typography.labelMedium, color = LockInColors.AccentHi, fontWeight = FontWeight.Bold)
-                            MathModeTogglePill(symbolMode = state.settings.mathSymbolMode, onToggle = { vm.setMathSymbolMode(it) })
-                        }
-                        MathRichText(
-                            text = displayQuiz.firstPrincipleIntro,
-                            symbolMode = state.settings.mathSymbolMode,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = LockInColors.Ink
-                        )
-                    }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    MathModeTogglePill(symbolMode = state.settings.mathSymbolMode, onToggle = { vm.setMathSymbolMode(it) })
                 }
-                displayQuiz.solutionSteps.forEachIndexed { idx, step ->
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(LockInColors.Bg)
-                            .padding(11.dp)
-                    ) {
-                        MathRichText(
-                            text = if (step.startsWith("Langkah ")) step else "Langkah ${idx + 1}: $step",
-                            symbolMode = state.settings.mathSymbolMode,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = LockInColors.Ink
-                        )
-                    }
-                }
+                VisualMathStepper(
+                    steps = displayQuiz.solutionSteps,
+                    symbolMode = state.settings.mathSymbolMode,
+                    firstPrincipleHint = displayQuiz.firstPrincipleIntro,
+                    initiallyExpandedAll = false
+                )
                 lastCanvasResult?.let { cr ->
                     LiquidGlassButton(
                         onClick = {

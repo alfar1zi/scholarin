@@ -404,7 +404,7 @@ fun RecapScreen(
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Text(dna.label, style = MaterialTheme.typography.labelLarge, color = LockInColors.Ink, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                                 StatusPill(
-                                    text = "${dna.status.replace('_', ' ')} · ${dna.totalCount}x",
+                                    text = "${com.lockin.app.domain.HumanLabelMapper.dnaStatusLabel(dna.status)} · ${dna.totalCount}x",
                                     fg = if (isAlert) LockInColors.Urgent else if (dna.status == "SEMBUH") LockInColors.Good else LockInColors.AccentHi,
                                     bg = LockInColors.Surface
                                 )
@@ -434,7 +434,7 @@ fun RecapScreen(
                     ) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text(cm.title, style = MaterialTheme.typography.labelLarge, color = LockInColors.Ink, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                            Text(cm.status.replace('_', ' '), style = MaterialTheme.typography.labelSmall, color = LockInColors.AccentHi, fontWeight = FontWeight.Bold)
+                            Text(com.lockin.app.domain.HumanLabelMapper.crossModalStatusLabel(cm.status), style = MaterialTheme.typography.labelSmall, color = LockInColors.AccentHi, fontWeight = FontWeight.Bold)
                         }
                         Text(cm.finding, style = MaterialTheme.typography.bodySmall, color = LockInColors.Ink)
                         Text("Tindakan: ${cm.action}", style = MaterialTheme.typography.labelSmall, color = LockInColors.Muted)
@@ -458,7 +458,7 @@ fun RecapScreen(
                                 Text("${ms.correctCount}/${ms.totalQuestions} benar · ${ms.durationSeconds / 60}m ${ms.durationSeconds % 60}d", style = MaterialTheme.typography.labelSmall, color = LockInColors.Muted)
                             }
                             StatusPill(
-                                text = "${ms.scorePercent}% · ${ms.verdict.replace('_', ' ')}",
+                                text = "${ms.scorePercent}% · ${com.lockin.app.domain.HumanLabelMapper.examVerdictLabel(ms.verdict)}",
                                 fg = if (ms.verdict == "LULUS_KOMPETITIF") LockInColors.Good else if (ms.verdict == "LULUS_PERBATASAN") LockInColors.Amber else LockInColors.Urgent,
                                 bg = LockInColors.Surface
                             )

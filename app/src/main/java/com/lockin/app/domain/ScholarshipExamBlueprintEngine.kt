@@ -33,7 +33,9 @@ data class MockQuestionAnswerRecord(
     val userAnswer: String,
     val expectedDisplay: String,
     val evaluation: AnswerEvaluation,
-    val durationSeconds: Int
+    val durationSeconds: Int,
+    val questionText: String = "",
+    val solutionSteps: List<String> = emptyList()
 )
 
 data class MockExamForensicReport(
@@ -212,7 +214,9 @@ object ScholarshipExamBlueprintEngine {
                 userAnswer = ans.ifBlank { "(kosong)" },
                 expectedDisplay = expDisp,
                 evaluation = eval,
-                durationSeconds = sec
+                durationSeconds = sec,
+                questionText = item.problem.question,
+                solutionSteps = item.problem.solutionSteps
             )
         }
 

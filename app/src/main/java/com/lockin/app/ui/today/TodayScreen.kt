@@ -1,8 +1,18 @@
 package com.lockin.app.ui.today
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,12 +34,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -41,9 +54,18 @@ import androidx.compose.runtime.setValue
 import com.lockin.app.ui.FocusNavigationRequest
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lockin.app.R
@@ -115,7 +137,17 @@ fun TodayScreen(
     var showBktSheet by remember { mutableStateOf(false) }
     var showUpdateSheet by remember { mutableStateOf(false) }
     var showSchedulePlannerSheet by remember { mutableStateOf(false) }
+    var showQuickAddTodoDialog by remember { mutableStateOf(false) }
     var plannerDayTab by remember { mutableIntStateOf(1) } // 0 = Hari Ini, 1 = Besok
+    val haptic = LocalHapticFeedback.current
+    val nowMinuteOfDay = wibNow.hour * 60 + wibNow.minute
+    val livePulse = rememberInfiniteTransition(label = "todayLiveBeacon")
+    val liveBeaconAlpha by livePulse.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 0.85f,
+        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+        label = "beaconAlpha"
+    )
 
     val timerProgress = if (state.timer.isRunning && state.timer.totalSeconds > 0) {
         (state.timer.totalSeconds - state.timer.remainingSeconds).toFloat() / state.timer.totalSeconds.toFloat()
@@ -494,71 +526,251 @@ fun TodayScreen(
             }
         }
 
-        // Minimal InsetGrouped Schedule List (tap row for details, "Atur Waktu" for flexible daily/tomorrow timing)
+        // Structured / Tiimo-Inspired Live Vertical Todo-List Timeline with animated completion effects
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                IosSectionLabel(
-                    title = "Jadwal Hari Ini",
-                    actionLabel = "Atur Waktu",
-                    onAction = {
-                        plannerDayTab = if (wibNow.hour >= 19) 1 else 0
-                        showSchedulePlannerSheet = true
+            val doneIds = state.completedTodayScheduleIds
+            val realTodoBlocks = todaySchedules.filter { it.category != "DIAGNOSTIC" }
+            val doneCount = realTodoBlocks.count { it.id in doneIds }
+            val totalCount = realTodoBlocks.size
+            val doneFraction = if (totalCount == 0) 0f else doneCount.toFloat() / totalCount.toFloat()
+
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Jadwal & Todo Hari Ini",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = LockInColors.Muted,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        if (totalCount > 0) {
+                            StatusPill(
+                                text = if (doneCount >= totalCount) "✓ $doneCount/$totalCount Beres" else "$doneCount/$totalCount selesai",
+                                fg = if (doneCount >= totalCount) LockInColors.Good else LockInColors.AccentHi,
+                                bg = if (doneCount >= totalCount) LockInColors.GoodBg else LockInColors.AccentBg
+                            )
+                        }
                     }
-                )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "+ Tugas",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = LockInColors.Accent,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { showQuickAddTodoDialog = true }
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                        Text(
+                            text = "Atur Waktu",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = LockInColors.Muted,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    plannerDayTab = if (wibNow.hour >= 19) 1 else 0
+                                    showSchedulePlannerSheet = true
+                                }
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+
+                if (totalCount > 0) {
+                    CalmProgressBar(
+                        progress = doneFraction,
+                        color = LockInColors.Good,
+                        height = 5.dp
+                    )
+                }
 
                 IosInsetGroup {
                     todaySchedules.forEachIndexed { idx, block ->
                         val isDiagnostic = block.category == "DIAGNOSTIC"
-                        val isStudyMode = block.category !in setOf("PROJECT", "ADMIN")
-                        val dotColor = when {
-                            isDiagnostic -> LockInColors.Amber
-                            isStudyMode -> LockInColors.Accent
-                            else -> LockInColors.ShortBreak
-                        }
+                        val isDone = !isDiagnostic && block.id in doneIds
+                        val endMin = block.startMinuteOfDay + block.durationMinutes
+                        val isLiveNow = !isDiagnostic && !isDone && block.isEnabled &&
+                            nowMinuteOfDay in block.startMinuteOfDay until endMin
+                        val isMissed = !isDiagnostic && !isDone && block.isEnabled &&
+                            nowMinuteOfDay >= endMin
+                        val remainingMin = (endMin - nowMinuteOfDay).coerceAtLeast(0)
+                        val elapsedFrac = if (isLiveNow && block.durationMinutes > 0) {
+                            ((nowMinuteOfDay - block.startMinuteOfDay).toFloat() / block.durationMinutes.toFloat()).coerceIn(0.05f, 1f)
+                        } else 0f
+
                         val startClock = if (isDiagnostic) "Awal" else formatMinuteOfDay(block.startMinuteOfDay)
+                        val rowBg by animateColorAsState(
+                            targetValue = when {
+                                isLiveNow -> LockInColors.AccentBg.copy(alpha = 0.55f)
+                                isDone -> LockInColors.Bg.copy(alpha = 0.45f)
+                                else -> androidx.compose.ui.graphics.Color.Transparent
+                            },
+                            animationSpec = tween(220),
+                            label = "todoRowBg"
+                        )
+                        val checkScale by animateFloatAsState(
+                            targetValue = if (isDone) 1f else 0.94f,
+                            animationSpec = spring(dampingRatio = 0.55f, stiffness = 460f),
+                            label = "todoCheckScale"
+                        )
+                        val rowAlpha by animateFloatAsState(
+                            targetValue = if (isDone) 0.58f else 1f,
+                            animationSpec = tween(240),
+                            label = "todoRowAlpha"
+                        )
 
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .background(rowBg)
                                 .clickable {
                                     if (isDiagnostic) vm.openDiagnostic() else selectedTimelineBlock = block
                                 }
-                                .padding(horizontal = 18.dp, vertical = 14.dp),
+                                .padding(horizontal = 16.dp, vertical = 13.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            // Chronological time spine column
                             Text(
                                 text = startClock,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = LockInColors.Muted,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.width(46.dp)
+                                color = when {
+                                    isLiveNow -> LockInColors.AccentHi
+                                    isDone -> LockInColors.Subtle
+                                    else -> LockInColors.Muted
+                                },
+                                fontWeight = if (isLiveNow) FontWeight.Bold else FontWeight.SemiBold,
+                                modifier = Modifier.width(44.dp)
                             )
+
+                            // Interactive circular completion checkbox / pulsing live beacon
                             Box(
                                 modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(dotColor)
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
+                                    .size(30.dp)
+                                    .graphicsLayer {
+                                        scaleX = checkScale
+                                        scaleY = checkScale
+                                    }
+                                    .clickable(enabled = !isDiagnostic) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        vm.toggleTodayScheduleCompleted(block)
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isLiveNow) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .background(LockInColors.Accent.copy(alpha = liveBeaconAlpha * 0.35f))
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            when {
+                                                isDone -> LockInColors.Good
+                                                isDiagnostic -> LockInColors.AmberBg
+                                                isLiveNow -> LockInColors.SurfacePure
+                                                else -> LockInColors.SurfacePure
+                                            }
+                                        )
+                                        .border(
+                                            width = if (isLiveNow) 2.2.dp else 1.5.dp,
+                                            color = when {
+                                                isDone -> LockInColors.Good
+                                                isDiagnostic -> LockInColors.Amber
+                                                isLiveNow -> LockInColors.Accent
+                                                isMissed -> LockInColors.Amber.copy(alpha = 0.65f)
+                                                else -> LockInColors.Border
+                                            },
+                                            shape = CircleShape
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (isDone) {
+                                        Canvas(modifier = Modifier.size(12.dp)) {
+                                            val w = size.width
+                                            val h = size.height
+                                            val path = Path().apply {
+                                                moveTo(w * 0.16f, h * 0.52f)
+                                                lineTo(w * 0.42f, h * 0.78f)
+                                                lineTo(w * 0.86f, h * 0.24f)
+                                            }
+                                            drawPath(
+                                                path = path,
+                                                color = LockInColors.OnAccent,
+                                                style = Stroke(
+                                                    width = 2.1.dp.toPx(),
+                                                    cap = StrokeCap.Round,
+                                                    join = StrokeJoin.Round
+                                                )
+                                            )
+                                        }
+                                    } else if (isLiveNow) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(LockInColors.Accent)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(Modifier.width(10.dp))
+
+                            Column(
+                                modifier = Modifier.weight(1f).alpha(rowAlpha),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
                                 Text(
                                     text = block.title,
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = LockInColors.Ink,
+                                    color = if (isDone) LockInColors.Muted else LockInColors.Ink,
+                                    textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Text(
-                                    text = "${block.durationMinutes} mnt",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = LockInColors.Subtle
-                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${block.durationMinutes} mnt",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = LockInColors.Subtle
+                                    )
+                                    when {
+                                        isDone -> Text("· Selesai", style = MaterialTheme.typography.labelSmall, color = LockInColors.Good, fontWeight = FontWeight.SemiBold)
+                                        isLiveNow -> Text("· Sedang jalan · sisa ${remainingMin}m", style = MaterialTheme.typography.labelSmall, color = LockInColors.AccentHi, fontWeight = FontWeight.Bold)
+                                        isMissed -> Text("· Terlewat", style = MaterialTheme.typography.labelSmall, color = LockInColors.Amber, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                                if (isLiveNow) {
+                                    Spacer(Modifier.height(2.dp))
+                                    CalmProgressBar(
+                                        progress = elapsedFrac,
+                                        color = LockInColors.Accent,
+                                        height = 3.5.dp
+                                    )
+                                }
                             }
-                            Spacer(Modifier.width(8.dp))
+                            Spacer(Modifier.width(6.dp))
                             PhosphorIcon(R.drawable.ic_caret_right, tint = LockInColors.Subtle, size = 15.dp)
                         }
                         if (idx < todaySchedules.lastIndex) {
-                            IosGroupDivider(startIndent = 64.dp)
+                            IosGroupDivider(startIndent = 92.dp)
                         }
                     }
                 }
@@ -1086,5 +1298,67 @@ fun TodayScreen(
                 Spacer(Modifier.height(6.dp))
             }
         }
+    }
+
+    // Quick-Add Today Todo Dialog (+ Tugas)
+    if (showQuickAddTodoDialog) {
+        var todoTitle by remember { mutableStateOf("") }
+        var todoDur by remember { mutableIntStateOf(30) }
+        var todoCat by remember { mutableStateOf("MATH") }
+        AlertDialog(
+            onDismissRequest = { showQuickAddTodoDialog = false },
+            title = { Text("Tambah Todo Hari Ini") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = todoTitle,
+                        onValueChange = { todoTitle = it },
+                        label = { Text("Apa yang mau diselesaikan?") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text("Durasi", style = MaterialTheme.typography.labelSmall, color = LockInColors.Muted)
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(15, 30, 45, 60).forEach { m ->
+                            com.lockin.app.ui.components.QuietChip(
+                                label = "${m}m",
+                                active = todoDur == m,
+                                onClick = { todoDur = m }
+                            )
+                        }
+                    }
+                    Text("Bidang", style = MaterialTheme.typography.labelSmall, color = LockInColors.Muted)
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("MATH" to "Matematika", "PHYSICS" to "Fisika", "ENGLISH" to "Inggris", "PROJECT" to "Proyek").forEach { (code, lbl) ->
+                            com.lockin.app.ui.components.QuietChip(
+                                label = lbl,
+                                active = todoCat == code,
+                                onClick = { todoCat = code }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = todoTitle.isNotBlank(),
+                    onClick = {
+                        vm.addScheduleBlock(
+                            dayOfWeek = todayDow,
+                            hour = (wibNow.hour + 1).coerceIn(0, 23),
+                            minute = 0,
+                            durationMinutes = todoDur,
+                            category = todoCat,
+                            title = todoTitle.trim(),
+                            autoBlock = false
+                        )
+                        showQuickAddTodoDialog = false
+                    }
+                ) { Text("Tambah", color = LockInColors.AccentHi, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showQuickAddTodoDialog = false }) { Text("Batal") }
+            }
+        )
     }
 }

@@ -182,6 +182,7 @@ data class MainUiState(
     val patternProfile: PatternAdaptiveProfile = PatternLearningEngine.computeAdaptiveProfile(emptyList(), emptyList()),
     val recommendedTodaySchedule: List<StudyScheduleBlockEntity> = emptyList(),
     val recommendedTomorrowSchedule: List<StudyScheduleBlockEntity> = emptyList(),
+    val completedTodayScheduleIds: Set<String> = emptySet(),
     val installedApps: List<InstalledAppInfo> = emptyList(),
     val permissions: BlockerPermissionStatus = BlockerPermissionStatus(),
     val studyBank: StudyBankSnapshot = StudyBankEngine.snapshotForToday(LockInSettings()),
@@ -239,6 +240,47 @@ class MainViewModel(
     val lastPracticeEval: StateFlow<AnswerEvaluation?> = _lastPracticeEval
 
     private val _lastLevelUpEvent = MutableStateFlow<LevelUpEvent?>(null)
+
+    private val _celebrationEvent = MutableStateFlow<com.lockin.app.ui.components.CelebrationTrigger?>(null)
+    val celebrationEvent: StateFlow<com.lockin.app.ui.components.CelebrationTrigger?> = _celebrationEvent
+
+    fun dismissCelebration() {
+        _celebrationEvent.value = null
+    }
+
+    fun triggerCelebration(title: String, subtitle: String, badgeText: String = "Mantap!", isGrand: Boolean = true) {
+        _celebrationEvent.value = com.lockin.app.ui.components.CelebrationTrigger(
+            title = title,
+            subtitle = subtitle,
+            badgeText = badgeText,
+            isGrand = isGrand
+        )
+    }
+
+    fun toggleTodayScheduleCompleted(block: StudyScheduleBlockEntity) {
+        val todayIso = java.time.ZonedDateTime.now(WibTimeConverter.WIB_ZONE).toLocalDate().toString()
+        val prevDone = uiState.value.completedTodayScheduleIds
+        val todayBlocks = uiState.value.recommendedTodaySchedule.filter { it.isEnabled }
+        viewModelScope.launch(Dispatchers.IO) {
+            val updated = prefs.toggleCompletedScheduleBlock(block.id, todayIso)
+            ScholarinWidgetUpdater.refreshAll(context)
+            val nowChecked = block.id in updated && block.id !in prevDone
+            if (nowChecked) {
+                val allDone = todayBlocks.isNotEmpty() && todayBlocks.all { it.id in updated }
+                if (allDone) {
+                    _celebrationEvent.value = com.lockin.app.ui.components.CelebrationTrigger(
+                        title = "Semua Todo Hari Ini Beres!",
+                        subtitle = "${todayBlocks.size}/${todayBlocks.size} jadwal selesai 100%. Mantap!",
+                        badgeText = "Target Tuntas",
+                        isGrand = true
+                    )
+                    statusMsgFlow.value = "Semua jadwal & todo hari ini tuntas (${todayBlocks.size}/${todayBlocks.size})!"
+                } else {
+                    statusMsgFlow.value = "Selesai: ${block.title} (${updated.count { id -> todayBlocks.any { it.id == id } }}/${todayBlocks.size})"
+                }
+            }
+        }
+    }
     val lastLevelUpEvent: StateFlow<LevelUpEvent?> = _lastLevelUpEvent
 
     private val _aiCoachState = MutableStateFlow(AiCoachUiState())
@@ -413,6 +455,7 @@ class MainViewModel(
             db.masteryDao().resetAllProgress()
             prefs.setDiagnosticCompleted(false)
             prefs.savePronunciationDnaJson("{}")
+            prefs.clearCompletedScheduleToday()
             runCatching {
                 File(context.filesDir, "audio").listFiles()?.forEach { f ->
                     if (f.isFile) f.delete()
@@ -618,6 +661,9 @@ class MainViewModel(
             patternProfile = patternProfile,
             recommendedTodaySchedule = recommendedToday,
             recommendedTomorrowSchedule = recommendedTomorrow,
+            completedTodayScheduleIds = if (core.settings.completedScheduleDateWib == wibTodayDate.toString()) {
+                core.settings.completedScheduleIdsCsv.split(',').map { it.trim() }.filter { it.isNotBlank() }.toSet()
+            } else emptySet(),
             installedApps = apps,
             permissions = perms,
             studyBank = StudyBankEngine.snapshotForToday(core.settings, wibTodayDate.toString()),
@@ -1354,6 +1400,12 @@ class MainViewModel(
                         unlockedNodeId = newlyUnlockedBlock.nodeId,
                         unlockedLevel = nextSkill?.unlockedLevel
                     )
+                    triggerCelebration(
+                        title = "Blok Baru Terbuka!",
+                        subtitle = "${newlyUnlockedBlock.title} siap kamu kuasai dari Lv 1.",
+                        badgeText = "Naik Blok",
+                        isGrand = true
+                    )
                     statusMsgFlow.value = msg
                 }
                 prevSkill != null && nextSkill != null && !prevSkill.readyForPromotionExam && nextSkill.readyForPromotionExam -> {
@@ -1376,6 +1428,12 @@ class MainViewModel(
                         detail = "Kamu menuntaskan level sebelumnya dengan konsisten. Soal ${newLvl.fullLabel} kini aktif di ${nextSkill.title}.",
                         unlockedNodeId = nextSkill.nodeId,
                         unlockedLevel = newLvl.level
+                    )
+                    triggerCelebration(
+                        title = "Naik ke ${newLvl.fullLabel}!",
+                        subtitle = nextSkill.title,
+                        badgeText = "Level Up",
+                        isGrand = true
                     )
                     statusMsgFlow.value = msg
                 }
@@ -1468,7 +1526,7 @@ class MainViewModel(
                 "BELUM LULUS ${report.blueprint.shortBadge}: ${report.scorePercent}% (butuh >= ${report.blueprint.passPercent}%). Tinjau bedah soal lalu ulangi."
             }
         } else {
-            "Mock ${report.blueprint.shortBadge} tersimpan: ${report.scorePercent}% (${report.verdict.replace('_', ' ')})"
+            "Mock ${report.blueprint.shortBadge} tersimpan: ${report.scorePercent}% (${com.lockin.app.domain.HumanLabelMapper.examVerdictLabel(report.verdict)})"
         }
     }
 
@@ -1892,6 +1950,14 @@ class MainViewModel(
                 )
                 ScholarinWidgetUpdater.refreshAll(context)
                 val promoText = promoted?.let { " Naik ke ${it.shortLabel} (${it.bandRange})!" }.orEmpty()
+                if (promoted != null) {
+                    triggerCelebration(
+                        title = "Naik ke ${promoted.shortLabel}!",
+                        subtitle = "Level Pronunciation ${promoted.bandRange} kini terbuka.",
+                        badgeText = "Band Up",
+                        isGrand = true
+                    )
+                }
                 val bonus = if (granted >= 60) " (+${granted / 60}m Dompet Sosmed)" else ""
                 statusMsgFlow.value = "Pengucapan lulus ${result.overallScore}%!$promoText$bonus"
             } else if (result.passed) {

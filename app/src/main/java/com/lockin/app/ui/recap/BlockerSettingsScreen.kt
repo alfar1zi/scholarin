@@ -564,7 +564,7 @@ fun BlockerSettingsScreen(
                             }
                         }
                         if (isPermWhitelist) {
-                            StatusPill("WHITELIST", fg = LockInColors.Good, bg = LockInColors.GoodBg)
+                            StatusPill("Selalu Bebas", fg = LockInColors.Good, bg = LockInColors.GoodBg)
                         } else {
                             Switch(
                                 checked = isBlocked,
