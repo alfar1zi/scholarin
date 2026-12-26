@@ -4,16 +4,25 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,7 +73,10 @@ import com.lockin.app.ui.components.QuietChip
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -88,6 +100,7 @@ import com.lockin.app.ui.MainViewModel
 import com.lockin.app.ui.components.BentoTile
 import com.lockin.app.ui.components.CalmBottomSheet
 import com.lockin.app.ui.components.CalmProgressBar
+import com.lockin.app.ui.components.DirectionalTabContent
 import com.lockin.app.ui.components.EmilEaseOut
 import com.lockin.app.ui.components.IosDisclosureRow
 import com.lockin.app.ui.components.IosGroupDivider
@@ -110,6 +123,7 @@ import com.lockin.app.ui.components.SegmentedPillBar
 import com.lockin.app.ui.components.StatusPill
 import com.lockin.app.ui.components.StemMicroCheckpointsCard
 import com.lockin.app.ui.components.SubjectDotLabel
+import com.lockin.app.ui.components.TintedHeroCard
 import com.lockin.app.ui.components.VisualMathStepper
 import com.lockin.app.ui.components.warmSageSwitchColors
 import com.lockin.app.ui.theme.LockInColors
@@ -432,24 +446,31 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
         }
     }
 
-    LazyColumn(
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 20.dp),
-        contentPadding = PaddingValues(bottom = 116.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .padding(horizontal = 20.dp)
     ) {
-        item { IosLargeHeader(title = "Focus") }
+        IosLargeHeader(title = "Focus")
+        Spacer(Modifier.height(10.dp))
+        SegmentedPillBar(
+            options = listOf("Timer", "Speaking", "Soal", "Writing"),
+            selectedIndex = selectedTab,
+            onSelect = { selectedTab = it }
+        )
+        Spacer(Modifier.height(12.dp))
 
-        item {
-            SegmentedPillBar(
-                options = listOf("Timer", "Speaking", "Soal", "Writing"),
-                selectedIndex = selectedTab,
-                onSelect = { selectedTab = it }
-            )
-        }
-
-        if (selectedTab == 0) {
+        DirectionalTabContent(
+            targetState = selectedTab,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            label = "focusSubTabTransition"
+        ) { tabIdx ->
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(top = 4.dp, bottom = 116.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+        if (tabIdx == 0) {
             // TAB 0: ZEN MINIMALIST POMODORO TIMER
             item {
                 val timer = state.timer
@@ -500,7 +521,12 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                         )
                     }
 
-                    BentoTile {
+                    val phaseAccent = when (activePhaseMode) {
+                        "SHORT_BREAK" -> LockInColors.ShortBreak
+                        "LONG_BREAK" -> LockInColors.LongBreak
+                        else -> LockInColors.Accent
+                    }
+                    TintedHeroCard(accentColor = phaseAccent) {
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
@@ -686,7 +712,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                     }
                 }
             }
-        } else if (selectedTab == 1) {
+        } else if (tabIdx == 1) {
             // TAB 1: DUAL-LANE SPEAKING STUDIO
             // Lane 0: Latihan Ucap, Pola & Vocab (Real-Time Gray/Green/Orange/Red Karaoke + TTS 0.75x/1.0x)
             // Lane 1: Langsung Speaking (Free Speech + WAV Acoustic DSP 8-Faktor + Chunk Mode)
@@ -1113,7 +1139,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                 item {
                     IosInsetGroup {
                         IosDisclosureRow(
-                            title = "Audit 8 Faktor Speaking",
+                            title = "Rapor Speaking",
                             subtitle = audit.summaryAdvice,
                             value = "Band ~${audit.estimatedBand}",
                             valueColor = LockInColors.AccentHi,
@@ -1154,7 +1180,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                 }
             }
             }
-        } else if (selectedTab == 2) {
+        } else if (tabIdx == 2) {
             // TAB 2: MINIMALIST PROBLEM STUDIO (Topic Picker, Hints & Step Solutions in clean sheets)
             item {
                 val selectedTopicLabel = if (quizNodeId == "ADAPTIVE") {
@@ -1309,21 +1335,32 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                             }
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            SubjectDotLabel(label = currentQuiz.topicLabel, dotColor = LockInColors.Accent, modifier = Modifier.weight(1f))
-                            StatusPill(text = currentQuiz.examTag.substringBefore(" · "), fg = LockInColors.Muted, bg = LockInColors.SurfaceAlt)
-                        }
+                        AnimatedContent(
+                            targetState = currentQuiz.id,
+                            transitionSpec = {
+                                (slideInHorizontally(tween(180, easing = EmilEaseOut)) { 28 } + fadeIn(tween(170))) togetherWith
+                                    (slideOutHorizontally(tween(110, easing = EmilEaseOut)) { -18 } + fadeOut(tween(100)))
+                            },
+                            label = "quizQuestionSwap"
+                        ) { _ ->
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    SubjectDotLabel(label = currentQuiz.topicLabel, dotColor = LockInColors.Accent, modifier = Modifier.weight(1f))
+                                    StatusPill(text = currentQuiz.examTag.substringBefore(" · "), fg = LockInColors.Muted, bg = LockInColors.SurfaceAlt)
+                                }
 
-                        MathRichText(
-                            text = currentQuiz.question,
-                            symbolMode = state.settings.mathSymbolMode,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = LockInColors.Ink
-                        )
+                                MathRichText(
+                                    text = currentQuiz.question,
+                                    symbolMode = state.settings.mathSymbolMode,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = LockInColors.Ink
+                                )
+                            }
+                        }
 
                         // Pattern-First Scaffold Mode Toggle for STEM (Bertahap Pola vs Langsung)
                         SegmentedPillBar(
@@ -1433,56 +1470,95 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                             shape = RoundedCornerShape(14.dp)
                         )
 
-                        // Quick Math & Logic Symbol Bar for clean mobile entry
+                        // Tactile Math & Logic Symbol Bar with spring press feedback
+                        val keyHaptic = LocalHapticFeedback.current
                         Row(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
                             listOf("-", "/", "^", "sqrt(", "~", "->", "<=").forEach { sym ->
+                                val keyInt = remember { MutableInteractionSource() }
+                                val keyPressed by keyInt.collectIsPressedAsState()
+                                val keyScale by animateFloatAsState(
+                                    targetValue = if (keyPressed) 0.92f else 1f,
+                                    animationSpec = spring(dampingRatio = 0.70f, stiffness = 560f),
+                                    label = "mathKeyScale"
+                                )
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(LockInColors.SurfaceAlt)
-                                        .border(0.75.dp, LockInColors.Hairline, RoundedCornerShape(8.dp))
-                                        .clickable {
-                                            quizAnswerInput += sym
-                                            if (quizConfidence == LearnerConfidence.NO_CLUE) {
-                                                quizConfidence = LearnerConfidence.UNSURE
-                                            }
+                                        .graphicsLayer {
+                                            scaleX = keyScale
+                                            scaleY = keyScale
                                         }
-                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(LockInColors.SurfacePure)
+                                        .border(0.9.dp, LockInColors.Hairline, RoundedCornerShape(12.dp))
+                                        .clickable(
+                                            interactionSource = keyInt,
+                                            indication = null,
+                                            onClick = {
+                                                keyHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                quizAnswerInput += sym
+                                                if (quizConfidence == LearnerConfidence.NO_CLUE) {
+                                                    quizConfidence = LearnerConfidence.UNSURE
+                                                }
+                                            }
+                                        )
+                                        .padding(horizontal = 13.dp, vertical = 7.dp)
                                 ) {
                                     Text(sym, style = MaterialTheme.typography.labelMedium, color = LockInColors.Ink, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
 
-                        // Calm 3-pill confidence / zero-clue selector so the engine detects "tahu tapi ga pede" & "no clue"
+                        // Tactile 3-pill confidence selector so the engine detects hesitancy & unfamiliar topics
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
                             listOf(
                                 LearnerConfidence.CONFIDENT to "Yakin",
-                                LearnerConfidence.UNSURE to "Ragu / Ga Pede",
-                                LearnerConfidence.NO_CLUE to "No Clue"
+                                LearnerConfidence.UNSURE to "Masih Ragu",
+                                LearnerConfidence.NO_CLUE to "Belum Tahu"
                             ).forEach { (conf, label) ->
                                 val selected = quizConfidence == conf
+                                val confInt = remember { MutableInteractionSource() }
+                                val confPressed by confInt.collectIsPressedAsState()
+                                val confScale by animateFloatAsState(
+                                    targetValue = if (confPressed) 0.95f else 1f,
+                                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
+                                    label = "confPillScale"
+                                )
+                                val confBg by animateColorAsState(
+                                    targetValue = if (selected) LockInColors.AccentBg else LockInColors.SurfaceAlt,
+                                    animationSpec = tween(150, easing = EmilEaseOut),
+                                    label = "confBg"
+                                )
+                                val confBorder by animateColorAsState(
+                                    targetValue = if (selected) LockInColors.Accent else LockInColors.Hairline,
+                                    animationSpec = tween(150, easing = EmilEaseOut),
+                                    label = "confBorder"
+                                )
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (selected) LockInColors.AccentBg else LockInColors.Bg)
-                                        .border(
-                                            0.75.dp,
-                                            if (selected) LockInColors.Accent else LockInColors.Hairline,
-                                            RoundedCornerShape(10.dp)
-                                        )
-                                        .clickable {
-                                            quizConfidence = conf
-                                            if (conf == LearnerConfidence.NO_CLUE) quizAnswerInput = ""
+                                        .graphicsLayer {
+                                            scaleX = confScale
+                                            scaleY = confScale
                                         }
-                                        .padding(vertical = 7.dp, horizontal = 4.dp),
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(confBg)
+                                        .border(0.85.dp, confBorder, RoundedCornerShape(999.dp))
+                                        .clickable(
+                                            interactionSource = confInt,
+                                            indication = null,
+                                            onClick = {
+                                                keyHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                quizConfidence = conf
+                                                if (conf == LearnerConfidence.NO_CLUE) quizAnswerInput = ""
+                                            }
+                                        )
+                                        .padding(vertical = 8.dp, horizontal = 6.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
@@ -1501,11 +1577,9 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                                 onClick = {
                                     if (hasSubmittedCurrentQuiz) {
                                         showSolutionSheet = true
-                                    } else if (com.lockin.app.domain.BlockSummaryRepository.guideFor(currentQuiz.nodeId) != null) {
+                                    } else {
                                         // Penalty-free concept reference (does NOT silently burn Hint 1/3!)
                                         showQuickSummaryNodeId = currentQuiz.nodeId
-                                    } else {
-                                        showHintSheet = true
                                     }
                                 },
                                 modifier = Modifier.weight(0.42f).height(48.dp)
@@ -1545,7 +1619,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                                 Text(
                                     text = when {
                                         hasSubmittedCurrentQuiz -> "Soal Berikutnya"
-                                        quizConfidence == LearnerConfidence.NO_CLUE && quizAnswerInput.isBlank() -> "Catat No Clue & Pelajari"
+                                        quizConfidence == LearnerConfidence.NO_CLUE && quizAnswerInput.isBlank() -> "Lihat Cara Kerja"
                                         else -> "Periksa"
                                     },
                                     color = LockInColors.OnAccent,
@@ -1620,21 +1694,27 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                                 color = LockInColors.AccentHi
                             )
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            SubjectDotLabel(
-                                label = if (writingChunkMode == 0) "${activeWritingPrompt.label} · ${activeWrChunk.shortLabel}" else activeWritingPrompt.label,
-                                dotColor = LockInColors.ShortBreak,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                text = "$liveWords / $goalWords kata",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (liveWords >= goalWords) LockInColors.Good else LockInColors.Muted,
-                                fontWeight = FontWeight.SemiBold
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                SubjectDotLabel(
+                                    label = if (writingChunkMode == 0) "${activeWritingPrompt.label} · ${activeWrChunk.shortLabel}" else activeWritingPrompt.label,
+                                    dotColor = LockInColors.ShortBreak,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                StatusPill(
+                                    text = "$liveWords / $goalWords kata",
+                                    fg = if (liveWords >= goalWords) LockInColors.Good else LockInColors.Muted,
+                                    bg = if (liveWords >= goalWords) LockInColors.GoodBg else LockInColors.SurfaceAlt
+                                )
+                            }
+                            CalmProgressBar(
+                                progress = if (goalWords > 0) (liveWords.toFloat() / goalWords.toFloat()).coerceIn(0f, 1f) else 0f,
+                                color = if (liveWords >= goalWords) LockInColors.Good else LockInColors.ShortBreak,
+                                height = 4.dp
                             )
                         }
 
@@ -1688,7 +1768,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                                     tint = LockInColors.AccentHi,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text("Gabung $draftedChunksCount Paragraf ke Esai Penuh ->", color = LockInColors.AccentHi, fontWeight = FontWeight.SemiBold)
+                                    Text("Gabung $draftedChunksCount Paragraf", color = LockInColors.AccentHi, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
@@ -1798,12 +1878,12 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                 }
             }
 
-            // Compact 1-Row Result Card -> taps open full 8-Factor Writing Audit Sheet
+            // Compact 1-Row Result Card -> taps open full Writing report sheet
             lastWritingEval?.let { ev ->
                 item {
                     IosInsetGroup {
                         IosDisclosureRow(
-                            title = "Audit 8 Sub-Skill Writing",
+                            title = "Rapor Writing",
                             subtitle = "${ev.wordCount} kata · ${ev.sentenceCount} kalimat · ${ev.overallScore}/100",
                             value = "Band ~${ev.estimatedBand}",
                             valueColor = LockInColors.AccentHi,
@@ -1812,6 +1892,8 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                         )
                     }
                 }
+            }
+        }
             }
         }
     }
@@ -1935,7 +2017,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                     .padding(horizontal = 24.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Transkrip Inggris (ASR)", style = MaterialTheme.typography.titleLarge, color = LockInColors.Ink)
+                Text("Transkrip Suara Inggris", style = MaterialTheme.typography.titleLarge, color = LockInColors.Ink)
                 Text(
                     "Opsional: tangkap atau ketik teks ucapan Bahasa Inggris agar audit isi, transisi, dan filler verbal ikut dinilai.",
                     style = MaterialTheme.typography.bodySmall,
@@ -1962,7 +2044,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                         modifier = Modifier.weight(1f)
                     ) {
                         Text(
-                            text = if (transcriptState.isListening) "Stop ASR" else "Tangkap Ucapan",
+                            text = if (transcriptState.isListening) "Stop Rekam" else "Tangkap Ucapan",
                             color = LockInColors.OnAccent,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -2004,7 +2086,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Audit 8 Faktor Speaking", style = MaterialTheme.typography.titleLarge, color = LockInColors.Ink)
+                    Text("Rapor Speaking", style = MaterialTheme.typography.titleLarge, color = LockInColors.Ink)
                     StatusPill("Band ~${audit.estimatedBand} · ${audit.overallScore}/100")
                 }
                 Text(audit.summaryAdvice, style = MaterialTheme.typography.bodyMedium, color = LockInColors.Muted)
@@ -2098,7 +2180,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                     ) {
                         Text("Target Band Roadmap", style = MaterialTheme.typography.labelMedium, color = LockInColors.AccentHi, fontWeight = FontWeight.SemiBold)
                         audit.targetBandRoadmap.forEach { step ->
-                            Text("-> $step", style = MaterialTheme.typography.bodySmall, color = LockInColors.Ink)
+                            Text("• $step", style = MaterialTheme.typography.bodySmall, color = LockInColors.Ink)
                         }
                     }
                 }
@@ -2687,7 +2769,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Audit 8 Sub-Skill Writing", style = MaterialTheme.typography.titleLarge, color = LockInColors.Ink)
+                    Text("Rapor Writing", style = MaterialTheme.typography.titleLarge, color = LockInColors.Ink)
                     StatusPill("Band ~${ev.estimatedBand} · ${ev.overallScore}/100")
                 }
                 Text("${ev.wordCount} kata · ${ev.sentenceCount} kalimat · ${ev.paragraphCount} paragraf", style = MaterialTheme.typography.labelMedium, color = LockInColors.Muted)
@@ -2737,7 +2819,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                     ) {
                         Text("Upgrade Diksi Akademik (Band 7.5+)", style = MaterialTheme.typography.labelMedium, color = LockInColors.Amber, fontWeight = FontWeight.SemiBold)
                         ev.weakWordReplacements.forEach { up ->
-                            Text("-> $up", style = MaterialTheme.typography.bodySmall, color = LockInColors.Ink)
+                            Text("• $up", style = MaterialTheme.typography.bodySmall, color = LockInColors.Ink)
                         }
                     }
                 }
@@ -2826,7 +2908,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                     ) {
                         Text("Target Band Roadmap", style = MaterialTheme.typography.labelMedium, color = LockInColors.AccentHi, fontWeight = FontWeight.SemiBold)
                         ev.targetBandRoadmap.forEach { step ->
-                            Text("-> $step", style = MaterialTheme.typography.bodySmall, color = LockInColors.Ink)
+                            Text("• $step", style = MaterialTheme.typography.bodySmall, color = LockInColors.Ink)
                         }
                     }
                 }
@@ -2983,7 +3065,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                 ) {
                     item {
                         IosDisclosureRow(
-                            title = "Adaptif (Rekomendasi BKT)",
+                            title = "Adaptif (Rekomendasi Otomatis)",
                             subtitle = activeQuizSkill?.let { "${it.title} · ${MasteryLevel.fromLevel(it.recommendedLevel).fullLabel}" },
                             leadingDotColor = LockInColors.Accent,
                             value = if (quizNodeId == "ADAPTIVE") "Aktif" else null,
@@ -2999,7 +3081,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                         val isLocked = sk != null && !sk.prerequisitesMet
                         IosDisclosureRow(
                             title = n.title.substringBefore(" ("),
-                            subtitle = if (isLocked) sk?.nextLevelRequirementText else sk?.let { "${MasteryLevel.fromLevel(it.unlockedLevel).fullLabel} · BKT ${it.bktMasteryPercent}%" },
+                            subtitle = if (isLocked) sk?.nextLevelRequirementText else sk?.let { "${MasteryLevel.fromLevel(it.unlockedLevel).fullLabel} · Penguasaan ${it.bktMasteryPercent}%" },
                             leadingDotColor = if (isLocked) null else if (n.pillar == "PHYSICS") LockInColors.ShortBreak else LockInColors.Accent,
                             leadingIconRes = if (isLocked) R.drawable.ic_lock else null,
                             value = when {
@@ -3035,7 +3117,7 @@ fun FocusScreen(state: MainUiState, vm: MainViewModel) {
                             val isLocked = sk != null && !sk.prerequisitesMet
                             IosDisclosureRow(
                                 title = n.title.substringBefore(" ("),
-                                subtitle = if (isLocked) sk?.nextLevelRequirementText else sk?.let { "${MasteryLevel.fromLevel(it.unlockedLevel).fullLabel} · BKT ${it.bktMasteryPercent}%" },
+                                subtitle = if (isLocked) sk?.nextLevelRequirementText else sk?.let { "${MasteryLevel.fromLevel(it.unlockedLevel).fullLabel} · Penguasaan ${it.bktMasteryPercent}%" },
                                 leadingDotColor = if (isLocked) null else LockInColors.AccentHi,
                                 leadingIconRes = if (isLocked) R.drawable.ic_lock else null,
                                 value = when {

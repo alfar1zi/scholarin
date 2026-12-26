@@ -60,6 +60,8 @@ import com.lockin.app.ui.components.ProjectTutorialDialog
 import com.lockin.app.ui.components.warmSageSwitchColors
 import com.lockin.app.ui.components.CalmBottomSheet
 import com.lockin.app.ui.components.CalmProgressBar
+import com.lockin.app.ui.components.CircularMetricRing
+import com.lockin.app.ui.components.DirectionalTabContent
 import com.lockin.app.ui.components.IosDisclosureRow
 import com.lockin.app.ui.components.IosGroupDivider
 import com.lockin.app.ui.components.IosInsetGroup
@@ -70,6 +72,7 @@ import com.lockin.app.ui.components.LiquidGlassPrimaryButton
 import com.lockin.app.ui.components.PhosphorIcon
 import com.lockin.app.ui.components.SegmentedPillBar
 import com.lockin.app.ui.components.StatusPill
+import com.lockin.app.ui.components.TintedHeroCard
 import com.lockin.app.ui.components.dayOfWeekLabel
 import com.lockin.app.ui.components.formatMinuteOfDay
 import com.lockin.app.ui.components.openUrlInChrome
@@ -100,26 +103,33 @@ fun MasteryScreen(
 
     val bktById = state.adaptivePlan.skillStates.associateBy { it.nodeId }
 
-    LazyColumn(
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 20.dp),
-        contentPadding = PaddingValues(bottom = 112.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .padding(horizontal = 20.dp)
     ) {
-        item { IosLargeHeader(title = "Mastery") }
+        IosLargeHeader(title = "Mastery")
+        Spacer(Modifier.height(10.dp))
+        SegmentedPillBar(
+            options = listOf("Silabus", "Riset & Eng", "Proyek", "Jadwal"),
+            selectedIndex = activeTab,
+            onSelect = { activeTab = it }
+        )
+        Spacer(Modifier.height(12.dp))
 
-        item {
-            SegmentedPillBar(
-                options = listOf("Silabus", "Riset & Eng", "Proyek", "Jadwal"),
-                selectedIndex = activeTab,
-                onSelect = { activeTab = it }
-            )
-        }
-
-        if (activeTab == 0 || activeTab == 1) {
+        DirectionalTabContent(
+            targetState = activeTab,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            label = "masterySubTabTransition"
+        ) { tabIdx ->
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(top = 4.dp, bottom = 112.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+        if (tabIdx == 0 || tabIdx == 1) {
             val nodes = state.masteryNodes.filter {
-                if (activeTab == 0) {
+                if (tabIdx == 0) {
                     it.trackType == "SCHOLARSHIP" && (state.settings.mextTrackEnabled || it.pillar != "JAPANESE")
                 } else {
                     it.trackType == "EVERGREEN_MASTERY"
@@ -130,7 +140,7 @@ fun MasteryScreen(
                 if (n.targetProblems > 0) (n.completedProblems.toDouble() / n.targetProblems).coerceIn(0.0, 1.0) else 0.0
             }.average().let { (it * 100).roundToInt() }
 
-            if (activeTab == 1) {
+            if (tabIdx == 1) {
                 // Tiered Global Researcher & Principal Engineering Roadmap (Waymo · NVIDIA · ASML · Anduril · CERN)
                 val tierGroups = listOf(
                     "Tier A · Advanced Math (MIT 18.06 / 18.02 / 6.041 / Boyd)" to listOf("mastery_linalg_ode", "mastery_multivar_vector_calc", "mastery_prob_stochastic", "mastery_convex_opt"),
@@ -140,17 +150,35 @@ fun MasteryScreen(
                 )
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        BentoTile(accentGlow = LockInColors.Accent) {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Roadmap Riset & Principal Engineer", style = MaterialTheme.typography.titleMedium, color = LockInColors.Ink, fontWeight = FontWeight.Bold)
-                                    StatusPill("${state.adaptivePlan.frontierMasteryPercent}% · ${nodes.size} Blok")
+                        TintedHeroCard(accentColor = LockInColors.Accent, cornerRadius = 24.dp) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text("Jalur Riset & Engineer", style = MaterialTheme.typography.titleLarge, color = LockInColors.Ink, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            "Kurikulum bertingkat dari S1 menuju kaliber peneliti global.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = LockInColors.Muted
+                                        )
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    CircularMetricRing(
+                                        progress = state.adaptivePlan.frontierMasteryPercent / 100f,
+                                        color = LockInColors.Accent,
+                                        size = 50.dp,
+                                        strokeWidth = 4.dp,
+                                        centerText = "${state.adaptivePlan.frontierMasteryPercent}%"
+                                    )
                                 }
-                                Text(
-                                    "Jalur penuh dari S1 menuju kaliber peneliti global (Waymo, NVIDIA Research, ASML, Anduril, CERN/MIT/ETH). Setiap blok dilengkapi Rangkuman First-Principles, Latihan Soal Lv 1-4, & Ujian Kenaikan 80-90%.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = LockInColors.Muted
-                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    StatusPill("${nodes.size} Blok", bg = LockInColors.SurfacePure.copy(alpha = 0.88f))
+                                    StatusPill("4 Tier", fg = LockInColors.ShortBreak, bg = LockInColors.SurfacePure.copy(alpha = 0.88f))
+                                    StatusPill("${state.adaptivePlan.frontierMasteryPercent}% Tuntas", fg = LockInColors.Good, bg = LockInColors.SurfacePure.copy(alpha = 0.88f))
+                                }
                             }
                         }
                         tierGroups.forEach { (tierTitle, ids) ->
@@ -182,6 +210,11 @@ fun MasteryScreen(
                                                 bkt?.readyForPromotionExam == true -> "Siap Ujian Kenaikan · ketuk untuk mulai"
                                                 else -> node.description.take(64)
                                             }
+                                            val nodeProg = if (isLockedPrereq) null else {
+                                                if (bkt != null && bkt.hasRealPractice) (bkt.effectiveMasteryPercent / 100f).coerceIn(0f, 1f)
+                                                else if (node.targetProblems > 0) (node.completedProblems.toFloat() / node.targetProblems).coerceIn(0f, 1f)
+                                                else 0f
+                                            }
                                             IosDisclosureRow(
                                                 title = cleanTitle,
                                                 subtitle = subText,
@@ -190,6 +223,8 @@ fun MasteryScreen(
                                                 leadingDotColor = if (isLockedPrereq) null else dotColor,
                                                 leadingIconRes = if (isLockedPrereq) R.drawable.ic_lock else null,
                                                 muted = isLockedPrereq,
+                                                progressFraction = nodeProg,
+                                                progressColor = dotColor,
                                                 onClick = { inspectedNodeId = node.id }
                                             )
                                             if (idx < groupNodes.lastIndex) {
@@ -203,10 +238,43 @@ fun MasteryScreen(
                     }
                 }
             } else {
+                val nextRecommended = state.adaptivePlan.topFocusNode?.title?.substringBefore(" (")?.trim()
+                item {
+                    TintedHeroCard(accentColor = LockInColors.Accent, cornerRadius = 24.dp) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Progres Silabus Beasiswa", style = MaterialTheme.typography.titleMedium, color = LockInColors.Ink, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = "$provenCount dari ${nodes.size} blok tuntas",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = LockInColors.Muted
+                                )
+                                if (!nextRecommended.isNullOrBlank()) {
+                                    StatusPill(
+                                        text = "Fokus: ${nextRecommended.take(26)}",
+                                        bg = LockInColors.SurfacePure.copy(alpha = 0.88f)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            CircularMetricRing(
+                                progress = avgPct / 100f,
+                                color = LockInColors.Accent,
+                                size = 54.dp,
+                                strokeWidth = 4.5.dp,
+                                centerText = "$avgPct%"
+                            )
+                        }
+                    }
+                }
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         IosSectionLabel(
-                            title = "Silabus Beasiswa · $provenCount/${nodes.size} ($avgPct%)"
+                            title = "Daftar Blok · $provenCount/${nodes.size} Tuntas"
                         )
                         IosInsetGroup {
                             nodes.forEachIndexed { idx, node ->
@@ -236,6 +304,11 @@ fun MasteryScreen(
                                     bkt != null -> "${MasteryLevel.fromLevel(bkt.unlockedLevel).fullLabel} · ${node.loggedMinutes} mnt"
                                     else -> "${node.loggedMinutes} mnt"
                                 }
+                                val nodeProg = if (isLockedPrereq) null else {
+                                    if (bkt != null && bkt.attemptsCount > 0) (bkt.effectiveMasteryPercent / 100f).coerceIn(0f, 1f)
+                                    else if (node.targetProblems > 0) (node.completedProblems.toFloat() / node.targetProblems).coerceIn(0f, 1f)
+                                    else 0f
+                                }
 
                                 IosDisclosureRow(
                                     title = cleanTitle,
@@ -245,6 +318,8 @@ fun MasteryScreen(
                                     leadingDotColor = if (isLockedPrereq) null else dotColor,
                                     leadingIconRes = if (isLockedPrereq) R.drawable.ic_lock else null,
                                     muted = isLockedPrereq,
+                                    progressFraction = nodeProg,
+                                    progressColor = dotColor,
                                     onClick = { inspectedNodeId = node.id }
                                 )
                                 if (idx < nodes.lastIndex) {
@@ -256,7 +331,7 @@ fun MasteryScreen(
                 }
             }
 
-            if (activeTab == 0) {
+            if (tabIdx == 0) {
                 item {
                     IosInsetGroup {
                         Row(
@@ -276,7 +351,7 @@ fun MasteryScreen(
                     }
                 }
             }
-        } else if (activeTab == 2) {
+        } else if (tabIdx == 2) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     IosSectionLabel(
@@ -290,12 +365,15 @@ fun MasteryScreen(
                                 runCatching { vm.json.decodeFromString<List<ProjectMilestone>>(proj.milestonesJson) }.getOrDefault(emptyList())
                             }
                             val doneCount = milestones.count { it.done }
+                            val projProg = if (milestones.isEmpty()) 0f else (doneCount.toFloat() / milestones.size.toFloat()).coerceIn(0f, 1f)
                             IosDisclosureRow(
                                 title = proj.title,
                                 subtitle = "${proj.domain} · ${proj.loggedMinutes} mnt",
                                 value = "$doneCount/${milestones.size}",
                                 valueColor = LockInColors.AccentHi,
                                 leadingDotColor = LockInColors.Accent,
+                                progressFraction = projProg,
+                                progressColor = if (doneCount == milestones.size && milestones.isNotEmpty()) LockInColors.Good else LockInColors.Accent,
                                 onClick = { inspectedProject = proj }
                             )
                             if (idx < state.projects.lastIndex) {
@@ -398,6 +476,8 @@ fun MasteryScreen(
                         }
                     }
                 }
+            }
+        }
             }
         }
     }

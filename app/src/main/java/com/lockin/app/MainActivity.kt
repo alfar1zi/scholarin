@@ -12,10 +12,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
@@ -29,6 +33,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
@@ -259,42 +265,6 @@ private fun LockInRoot(
         }
     }
 
-    if (openBlockerDirectly == 1) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(Color(0xFFF7F8F3), Color(0xFFF1F4EC), Color(0xFFE9EDE4))
-                    )
-                )
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding()
-        ) {
-            BlockerSettingsScreen(
-                state = state,
-                vm = vm,
-                onBack = { openBlockerDirectly = 0 }
-            )
-            SnackbarHost(
-                hostState = snackbarHostState,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(16.dp)
-            ) { data ->
-                Snackbar(
-                    snackbarData = data,
-                    shape = RoundedCornerShape(16.dp),
-                    containerColor = LockInColors.Ink,
-                    contentColor = LockInColors.SurfacePure,
-                    actionColor = Color(0xFF7BA190)
-                )
-            }
-        }
-        return
-    }
-
     val navItems = listOf(
         "Today" to R.drawable.ic_calendar,
         "Focus" to R.drawable.ic_timer,
@@ -303,49 +273,123 @@ private fun LockInRoot(
         "Recap" to R.drawable.ic_chart
     )
     val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val ambientGlowColor by animateColorAsState(
+        targetValue = when {
+            state.timer.isRunning && state.timer.mode == "SHORT_BREAK" -> LockInColors.ShortBreak
+            state.timer.isRunning && state.timer.mode == "LONG_BREAK" -> LockInColors.LongBreak
+            selectedTab == 3 -> LockInColors.LongBreak
+            else -> LockInColors.Accent
+        },
+        animationSpec = tween(550),
+        label = "rootAmbientGlow"
+    )
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                brush = Brush.verticalGradient(
-                    colors = listOf(Color(0xFFF7F8F3), Color(0xFFF1F4EC), Color(0xFFE9EDE4))
-                )
-            )
-            .statusBarsPadding()
-            .navigationBarsPadding()
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .imePadding()
-        ) {
-            AnimatedContent(
-                targetState = selectedTab,
-                transitionSpec = {
-                    // Frequent nav taps stay ultra-crisp (<130ms strong ease-out)
-                    fadeIn(tween(120, easing = EmilEaseOut)) togetherWith fadeOut(tween(90, easing = EmilEaseOut))
-                },
-                label = "mainTabTransition"
-            ) { tab ->
-                tabStateHolder.SaveableStateProvider(key = tab) {
-                    when (tab) {
-                        0 -> TodayScreen(
-                            state = state,
-                            vm = vm,
-                            onNavigateToFocus = { selectedTab = 1 },
-                            onNavigateToBlocker = { openBlockerDirectly = 1 },
-                            onNavigateToScholarships = { selectedTab = 3 },
-                            onOpenPocketSprint = { showPocketSprint = true }
+    AnimatedContent(
+        targetState = openBlockerDirectly == 1,
+        transitionSpec = {
+            if (targetState) {
+                (slideInHorizontally(tween(220, easing = EmilEaseOut)) { it / 3 } + fadeIn(tween(180))) togetherWith
+                    (slideOutHorizontally(tween(160, easing = EmilEaseOut)) { -it / 6 } + fadeOut(tween(130)))
+            } else {
+                (slideInHorizontally(tween(200, easing = EmilEaseOut)) { -it / 6 } + fadeIn(tween(160))) togetherWith
+                    (slideOutHorizontally(tween(180, easing = EmilEaseOut)) { it / 3 } + fadeOut(tween(130)))
+            }
+        },
+        label = "blockerPushTransition"
+    ) { showingBlocker ->
+        if (showingBlocker) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(Color(0xFFF7F8F3), Color(0xFFF1F4EC), Color(0xFFE9EDE4))
                         )
-                        1 -> FocusScreen(state = state, vm = vm)
-                        2 -> MasteryScreen(state = state, vm = vm, onNavigateToFocus = { selectedTab = 1 })
-                        3 -> ScholarshipsScreen(state = state, vm = vm, onNavigateToFocus = { selectedTab = 1 })
-                        4 -> RecapScreen(state = state, vm = vm, onOpenBlocker = { openBlockerDirectly = 1 })
-                    }
+                    )
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .imePadding()
+            ) {
+                BlockerSettingsScreen(
+                    state = state,
+                    vm = vm,
+                    onBack = { openBlockerDirectly = 0 }
+                )
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(16.dp)
+                ) { data ->
+                    Snackbar(
+                        snackbarData = data,
+                        shape = RoundedCornerShape(16.dp),
+                        containerColor = LockInColors.Ink,
+                        contentColor = LockInColors.SurfacePure,
+                        actionColor = Color(0xFF7BA190)
+                    )
                 }
             }
-        }
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(Color(0xFFF7F8F3), Color(0xFFF1F4EC), Color(0xFFE9EDE4))
+                        )
+                    )
+                    .drawBehind {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(ambientGlowColor.copy(alpha = 0.085f), Color.Transparent),
+                                center = Offset(size.width * 0.5f, -size.height * 0.04f),
+                                radius = size.width * 0.92f
+                            ),
+                            radius = size.width * 0.92f,
+                            center = Offset(size.width * 0.5f, -size.height * 0.04f)
+                        )
+                    }
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .imePadding()
+                ) {
+                    AnimatedContent(
+                        targetState = selectedTab,
+                        transitionSpec = {
+                            val forward = targetState > initialState
+                            val enterX = if (forward) 36 else -36
+                            val exitX = if (forward) -22 else 22
+                            (slideInHorizontally(tween(185, easing = EmilEaseOut)) { enterX } +
+                                fadeIn(tween(175, easing = EmilEaseOut)) +
+                                scaleIn(initialScale = 0.988f, animationSpec = tween(185, easing = EmilEaseOut))) togetherWith
+                                (slideOutHorizontally(tween(115, easing = EmilEaseOut)) { exitX } +
+                                    fadeOut(tween(105, easing = EmilEaseOut)))
+                        },
+                        label = "mainTabTransition"
+                    ) { tab ->
+                        tabStateHolder.SaveableStateProvider(key = tab) {
+                            when (tab) {
+                                0 -> TodayScreen(
+                                    state = state,
+                                    vm = vm,
+                                    onNavigateToFocus = { selectedTab = 1 },
+                                    onNavigateToBlocker = { openBlockerDirectly = 1 },
+                                    onNavigateToScholarships = { selectedTab = 3 },
+                                    onOpenPocketSprint = { showPocketSprint = true }
+                                )
+                                1 -> FocusScreen(state = state, vm = vm)
+                                2 -> MasteryScreen(state = state, vm = vm, onNavigateToFocus = { selectedTab = 1 })
+                                3 -> ScholarshipsScreen(state = state, vm = vm, onNavigateToFocus = { selectedTab = 1 })
+                                4 -> RecapScreen(state = state, vm = vm, onOpenBlocker = { openBlockerDirectly = 1 })
+                            }
+                        }
+                    }
+                }
 
         SnackbarHost(
             hostState = snackbarHostState,
@@ -460,10 +504,12 @@ private fun LockInRoot(
             )
         }
 
-        val celebration by vm.celebrationEvent.collectAsStateWithLifecycle()
-        com.lockin.app.ui.components.ScholarinConfettiOverlay(
-            trigger = celebration,
-            onDismiss = { vm.dismissCelebration() }
-        )
+                val celebration by vm.celebrationEvent.collectAsStateWithLifecycle()
+                com.lockin.app.ui.components.ScholarinConfettiOverlay(
+                    trigger = celebration,
+                    onDismiss = { vm.dismissCelebration() }
+                )
+            }
+        }
     }
 }

@@ -85,10 +85,12 @@ import com.lockin.app.ui.components.IosSectionLabel
 import com.lockin.app.ui.components.IosSlimBanner
 import com.lockin.app.ui.components.LiquidGlassButton
 import com.lockin.app.ui.components.LiquidGlassPrimaryButton
+import com.lockin.app.ui.components.MetricBentoCard
 import com.lockin.app.ui.components.OpalFocusOrb
 import com.lockin.app.ui.components.PhosphorIcon
 import com.lockin.app.ui.components.QuietSubTabRow
 import com.lockin.app.ui.components.StatusPill
+import com.lockin.app.ui.components.TintedHeroCard
 import com.lockin.app.ui.components.dayOfWeekLabel
 import com.lockin.app.ui.components.formatMinuteOfDay
 import com.lockin.app.ui.theme.LockInColors
@@ -114,9 +116,15 @@ fun TodayScreen(
     val tomorrowDow = tomorrowDate.dayOfWeek.value
     val tomorrowIso = tomorrowDate.toString()
     val needsEveningTomorrowPlan = wibNow.hour >= 19 && state.settings.lastPlannedDateWib != tomorrowIso
-    val dateSubtitle = remember(wibDate) {
+    val dateSubtitle = remember(wibDate, wibNow.hour) {
         val monthShort = wibDate.format(DateTimeFormatter.ofPattern("d MMM", Locale("id", "ID")))
-        "${dayOfWeekLabel(todayDow)}, $monthShort"
+        val greeting = when (wibNow.hour) {
+            in 4..10 -> "Selamat pagi"
+            in 11..14 -> "Selamat siang"
+            in 15..18 -> "Selamat sore"
+            else -> "Selamat malam"
+        }
+        "$greeting · ${dayOfWeekLabel(todayDow)}, $monthShort"
     }
     val todaySchedules = state.recommendedTodaySchedule
     val activeScholarships = state.evaluatedScholarships.filter { it.daysRemaining >= 0 }
@@ -162,7 +170,7 @@ fun TodayScreen(
     ) {
         item {
             IosLargeHeader(
-                title = "Today",
+                title = "Hari Ini",
                 subtitle = dateSubtitle,
                 trailing = {
                     // Single calm unified status pill (Streak + Shield)
@@ -227,7 +235,7 @@ fun TodayScreen(
         if (!state.settings.diagnosticCompleted) {
             item {
                 IosSlimBanner(
-                    title = "Pemetaan Awal BKT",
+                    title = "Tes Pemetaan Awal",
                     badge = "6 mnt",
                     onClick = { vm.openDiagnostic() }
                 )
@@ -247,17 +255,40 @@ fun TodayScreen(
             }
         }
 
-        // Minimal Hero Focus Card (one focal point, generous breathing room)
+        // Minimal Hero Focus Card (one focal point, phase-tinted ceramic depth)
         item {
             val isDiagnosticHero = !state.timer.isRunning && state.nextAction?.category == "DIAGNOSTIC"
-            BentoTile {
+            val effectivePhaseMode = if (state.timer.isRunning) state.timer.mode else "DEEP_WORK"
+            val heroAccent = when (effectivePhaseMode) {
+                "SHORT_BREAK" -> LockInColors.ShortBreak
+                "LONG_BREAK" -> LockInColors.LongBreak
+                else -> LockInColors.Accent
+            }
+            val heroPillText = when {
+                state.timer.isRunning && state.timer.mode == "SHORT_BREAK" -> "Istirahat Pendek"
+                state.timer.isRunning && state.timer.mode == "LONG_BREAK" -> "Istirahat Panjang"
+                state.timer.isRunning -> "Sesi Aktif"
+                isDiagnosticHero -> "Langkah 1 · 6 Menit"
+                shieldActive -> "Jadwal Terkunci"
+                else -> "Siap Fokus"
+            }
+            TintedHeroCard(accentColor = heroAccent) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 6.dp),
+                        .padding(vertical = 2.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    val effectivePhaseMode = if (state.timer.isRunning) state.timer.mode else "DEEP_WORK"
+                    StatusPill(
+                        text = heroPillText,
+                        fg = when (effectivePhaseMode) {
+                            "SHORT_BREAK" -> LockInColors.ShortBreak
+                            "LONG_BREAK" -> LockInColors.LongBreak
+                            else -> LockInColors.AccentHi
+                        },
+                        bg = LockInColors.SurfacePure.copy(alpha = 0.85f)
+                    )
+                    Spacer(Modifier.height(14.dp))
                     OpalFocusOrb(
                         isActive = state.timer.isRunning || shieldActive,
                         progress = timerProgress,
@@ -368,30 +399,61 @@ fun TodayScreen(
             }
         }
 
-        // Zero-Friction Out-of-Home "Mode Saku 2 Menit" + Live Study Bank ("Dompet Sosmed") Card
+        // Zero-Friction Out-of-Home "Mode Saku · 2 Menit" + Live Social Quota Card
         item {
             val bank = state.studyBank
             val spentMin = bank.spentTodaySeconds / 60
-            BentoTile(accentGlow = LockInColors.Accent) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val quotaFrac = if (bank.dailyCapMinutes > 0) (spentMin.toFloat() / bank.dailyCapMinutes.toFloat()).coerceIn(0f, 1f) else 0f
+            TintedHeroCard(accentColor = LockInColors.Accent, cornerRadius = 24.dp) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Lagi di Luar? Mode Saku 2 Menit", style = MaterialTheme.typography.titleMedium, color = LockInColors.Ink, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                "Tanpa buku & laptop · 1 jempol · +${bank.quizRewardMinutes}m Dompet Sosmed",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = LockInColors.Muted
-                            )
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(LockInColors.SurfacePure.copy(alpha = 0.88f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                PhosphorIcon(R.drawable.ic_sparkles, tint = LockInColors.AccentHi, size = 16.dp)
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Mode Saku · 2 Menit", style = MaterialTheme.typography.titleMedium, color = LockInColors.Ink, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    "1 soal cepat tanpa buku · +${bank.quizRewardMinutes}m kuota sosmed",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = LockInColors.Muted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
+                        Spacer(Modifier.width(8.dp))
                         StatusPill(
                             text = "Saldo ${bank.formattedBalance}",
                             fg = if (bank.balanceSeconds > 0) LockInColors.Good else LockInColors.AccentHi,
-                            bg = if (bank.balanceSeconds > 0) LockInColors.GoodBg else LockInColors.AccentBg
+                            bg = LockInColors.SurfacePure.copy(alpha = 0.9f)
                         )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        CalmProgressBar(
+                            progress = quotaFrac,
+                            color = LockInColors.Accent,
+                            trackColor = LockInColors.SurfacePure.copy(alpha = 0.72f),
+                            height = 4.dp
+                        )
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Kuota sosmed terpakai", style = MaterialTheme.typography.labelSmall, color = LockInColors.Subtle)
+                            Text("${spentMin}/${bank.dailyCapMinutes} mnt", style = MaterialTheme.typography.labelSmall, color = LockInColors.AccentHi, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -400,15 +462,15 @@ fun TodayScreen(
                     ) {
                         LiquidGlassPrimaryButton(
                             onClick = onOpenPocketSprint,
-                            modifier = Modifier.weight(1f).height(42.dp)
+                            modifier = Modifier.weight(1f).height(44.dp)
                         ) {
-                            Text("Mulai 1 Soal Kilat (+${bank.quizRewardMinutes}m)", color = LockInColors.OnAccent, fontWeight = FontWeight.SemiBold)
+                            Text("Mulai Soal Kilat", color = LockInColors.OnAccent, fontWeight = FontWeight.SemiBold)
                         }
                         LiquidGlassButton(
                             onClick = onNavigateToBlocker,
                             compact = true
                         ) {
-                            Text("${spentMin}/${bank.dailyCapMinutes}m", style = MaterialTheme.typography.labelMedium, color = LockInColors.Ink)
+                            Text("Atur", style = MaterialTheme.typography.labelMedium, color = LockInColors.Ink)
                         }
                     }
                 }
@@ -426,11 +488,11 @@ fun TodayScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Belajar Eksternal Hari Ini", style = MaterialTheme.typography.titleMedium, color = LockInColors.Ink)
+                            Text("Belajar di Luar App", style = MaterialTheme.typography.titleMedium, color = LockInColors.Ink)
                             StatusPill("+${ext.totalCreditedMinutes} mnt", fg = LockInColors.Good, bg = LockInColors.GoodBg)
                         }
                         Text(
-                            text = ext.summaryText.ifBlank { "Gemini / ChatGPT / Claude / YouTube / Chrome tercatat otomatis." },
+                            text = ext.summaryText.ifBlank { "Belajar lewat Gemini, ChatGPT, Claude, YouTube, dan Chrome tercatat otomatis." },
                             style = MaterialTheme.typography.bodySmall,
                             color = LockInColors.Muted
                         )
@@ -440,7 +502,7 @@ fun TodayScreen(
                             tint = LockInColors.AccentHi,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Ubah Jadi Active Recall: Uji 1 Soal Cepat ->", color = LockInColors.AccentHi, fontWeight = FontWeight.SemiBold)
+                            Text("Kunci Ingatan · 1 Soal", color = LockInColors.AccentHi, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -455,74 +517,30 @@ fun TodayScreen(
                     .height(IntrinsicSize.Min),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                BentoTile(
+                MetricBentoCard(
+                    label = "Kesiapan",
+                    value = "${state.adaptivePlan.overallReadinessPercent}%",
+                    subtitle = state.adaptivePlan.topFocusNode?.title?.substringAfter(": ")?.trim() ?: "Kesiapan Belajar",
+                    iconRes = R.drawable.ic_chart,
+                    ringPercent = state.adaptivePlan.overallReadinessPercent,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                     onClick = { showBktSheet = true }
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Kesiapan", style = MaterialTheme.typography.labelMedium, color = LockInColors.Muted)
-                            PhosphorIcon(R.drawable.ic_caret_right, tint = LockInColors.Subtle, size = 14.dp)
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        Text(
-                            text = "${state.adaptivePlan.overallReadinessPercent}%",
-                            style = MaterialTheme.typography.displaySmall,
-                            color = LockInColors.Ink
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = state.adaptivePlan.topFocusNode?.title?.substringAfter(": ")?.trim() ?: "Model BKT",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = LockInColors.Accent,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
+                )
 
-                BentoTile(
+                MetricBentoCard(
+                    label = "Target",
+                    value = if (nearest != null && nearest.daysRemaining >= 0) "${nearest.daysRemaining}h" else "${state.dynamicProfile.verifiedDocsCount}/${state.dynamicProfile.totalDocsCount}",
+                    subtitle = nearest?.scholarship?.name
+                        ?.removePrefix("SH: ")
+                        ?.removePrefix("University of ")
+                        ?: "Berkas ${state.dynamicProfile.verifiedDocsCount}/${state.dynamicProfile.totalDocsCount}",
+                    iconRes = R.drawable.ic_graduation,
+                    accentColor = LockInColors.LongBreak,
+                    accentBg = LockInColors.LongBreakBg,
+                    progressFraction = nearest?.let { it.completionPercent / 100f },
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                     onClick = onNavigateToScholarships
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Target", style = MaterialTheme.typography.labelMedium, color = LockInColors.Muted)
-                            PhosphorIcon(R.drawable.ic_caret_right, tint = LockInColors.Subtle, size = 14.dp)
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        Text(
-                            text = if (nearest != null && nearest.daysRemaining >= 0) "${nearest.daysRemaining} hari" else "${state.dynamicProfile.verifiedDocsCount}/${state.dynamicProfile.totalDocsCount}",
-                            style = MaterialTheme.typography.displaySmall,
-                            color = LockInColors.Ink
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = nearest?.scholarship?.name
-                                ?.removePrefix("SH: ")
-                                ?.removePrefix("University of ")
-                                ?: "Berkas ${state.dynamicProfile.verifiedDocsCount}/${state.dynamicProfile.totalDocsCount}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = LockInColors.Muted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
+                )
             }
         }
 
@@ -631,11 +649,12 @@ fun TodayScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .height(IntrinsicSize.Min)
                                 .background(rowBg)
                                 .clickable {
                                     if (isDiagnostic) vm.openDiagnostic() else selectedTimelineBlock = block
                                 }
-                                .padding(horizontal = 16.dp, vertical = 13.dp),
+                                .padding(horizontal = 16.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             // Chronological time spine column
@@ -648,82 +667,115 @@ fun TodayScreen(
                                     else -> LockInColors.Muted
                                 },
                                 fontWeight = if (isLiveNow) FontWeight.Bold else FontWeight.SemiBold,
-                                modifier = Modifier.width(44.dp)
+                                modifier = Modifier.width(44.dp).padding(vertical = 13.dp)
                             )
 
-                            // Interactive circular completion checkbox / pulsing live beacon
+                            // Structured vertical spine + interactive circular checkbox / pulsing live beacon
                             Box(
                                 modifier = Modifier
-                                    .size(30.dp)
-                                    .graphicsLayer {
-                                        scaleX = checkScale
-                                        scaleY = checkScale
-                                    }
-                                    .clickable(enabled = !isDiagnostic) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        vm.toggleTodayScheduleCompleted(block)
-                                    },
+                                    .width(30.dp)
+                                    .fillMaxHeight(),
                                 contentAlignment = Alignment.Center
                             ) {
-                                if (isLiveNow) {
+                                // Connecting spine lines above/below checkbox
+                                Column(
+                                    modifier = Modifier.fillMaxHeight().width(2.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(28.dp)
-                                            .clip(CircleShape)
-                                            .background(LockInColors.Accent.copy(alpha = liveBeaconAlpha * 0.35f))
+                                            .weight(1f)
+                                            .width(1.6.dp)
+                                            .background(
+                                                if (idx == 0) androidx.compose.ui.graphics.Color.Transparent
+                                                else if (isDone) LockInColors.Good.copy(alpha = 0.45f)
+                                                else LockInColors.Hairline
+                                            )
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .width(1.6.dp)
+                                            .background(
+                                                if (idx == todaySchedules.lastIndex) androidx.compose.ui.graphics.Color.Transparent
+                                                else if (isDone) LockInColors.Good.copy(alpha = 0.45f)
+                                                else LockInColors.Hairline
+                                            )
                                     )
                                 }
                                 Box(
                                     modifier = Modifier
-                                        .size(22.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            when {
-                                                isDone -> LockInColors.Good
-                                                isDiagnostic -> LockInColors.AmberBg
-                                                isLiveNow -> LockInColors.SurfacePure
-                                                else -> LockInColors.SurfacePure
-                                            }
-                                        )
-                                        .border(
-                                            width = if (isLiveNow) 2.2.dp else 1.5.dp,
-                                            color = when {
-                                                isDone -> LockInColors.Good
-                                                isDiagnostic -> LockInColors.Amber
-                                                isLiveNow -> LockInColors.Accent
-                                                isMissed -> LockInColors.Amber.copy(alpha = 0.65f)
-                                                else -> LockInColors.Border
-                                            },
-                                            shape = CircleShape
-                                        ),
+                                        .size(30.dp)
+                                        .graphicsLayer {
+                                            scaleX = checkScale
+                                            scaleY = checkScale
+                                        }
+                                        .clickable(enabled = !isDiagnostic) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            vm.toggleTodayScheduleCompleted(block)
+                                        },
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    if (isDone) {
-                                        Canvas(modifier = Modifier.size(12.dp)) {
-                                            val w = size.width
-                                            val h = size.height
-                                            val path = Path().apply {
-                                                moveTo(w * 0.16f, h * 0.52f)
-                                                lineTo(w * 0.42f, h * 0.78f)
-                                                lineTo(w * 0.86f, h * 0.24f)
-                                            }
-                                            drawPath(
-                                                path = path,
-                                                color = LockInColors.OnAccent,
-                                                style = Stroke(
-                                                    width = 2.1.dp.toPx(),
-                                                    cap = StrokeCap.Round,
-                                                    join = StrokeJoin.Round
-                                                )
-                                            )
-                                        }
-                                    } else if (isLiveNow) {
+                                    if (isLiveNow) {
                                         Box(
                                             modifier = Modifier
-                                                .size(7.dp)
+                                                .size(28.dp)
                                                 .clip(CircleShape)
-                                                .background(LockInColors.Accent)
+                                                .background(LockInColors.Accent.copy(alpha = liveBeaconAlpha * 0.35f))
                                         )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                when {
+                                                    isDone -> LockInColors.Good
+                                                    isDiagnostic -> LockInColors.AmberBg
+                                                    isLiveNow -> LockInColors.SurfacePure
+                                                    else -> LockInColors.SurfacePure
+                                                }
+                                            )
+                                            .border(
+                                                width = if (isLiveNow) 2.2.dp else 1.5.dp,
+                                                color = when {
+                                                    isDone -> LockInColors.Good
+                                                    isDiagnostic -> LockInColors.Amber
+                                                    isLiveNow -> LockInColors.Accent
+                                                    isMissed -> LockInColors.Amber.copy(alpha = 0.65f)
+                                                    else -> LockInColors.Border
+                                                },
+                                                shape = CircleShape
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (isDone) {
+                                            Canvas(modifier = Modifier.size(12.dp)) {
+                                                val w = size.width
+                                                val h = size.height
+                                                val path = Path().apply {
+                                                    moveTo(w * 0.16f, h * 0.52f)
+                                                    lineTo(w * 0.42f, h * 0.78f)
+                                                    lineTo(w * 0.86f, h * 0.24f)
+                                                }
+                                                drawPath(
+                                                    path = path,
+                                                    color = LockInColors.OnAccent,
+                                                    style = Stroke(
+                                                        width = 2.1.dp.toPx(),
+                                                        cap = StrokeCap.Round,
+                                                        join = StrokeJoin.Round
+                                                    )
+                                                )
+                                            }
+                                        } else if (isLiveNow) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(7.dp)
+                                                    .clip(CircleShape)
+                                                    .background(LockInColors.Accent)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -731,7 +783,7 @@ fun TodayScreen(
                             Spacer(Modifier.width(10.dp))
 
                             Column(
-                                modifier = Modifier.weight(1f).alpha(rowAlpha),
+                                modifier = Modifier.weight(1f).alpha(rowAlpha).padding(vertical = 13.dp),
                                 verticalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 Text(

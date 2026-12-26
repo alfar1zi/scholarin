@@ -180,7 +180,7 @@ fun BlockerSettingsScreen(
             val bank = state.studyBank
             val spentMin = bank.spentTodaySeconds / 60
             val lockReasonText = when {
-                manualLockOn -> "Kunci Manual sedang AKTIF (mengunci sosmed meski di luar jam belajar)."
+                manualLockOn -> "Kunci Manual sedang aktif (mengunci sosmed meski di luar jam belajar)."
                 timerLockOn -> "Sesi Fokus saat ini mengaktifkan opsi Kunci Sosmed."
                 scheduleLockOn -> "Sedang dalam Jam Belajar terjadwal: ${activeBlock?.title}."
                 bank.enabled && bank.isDailyCapReached -> "Batas harian Dompet Sosmed tercapai (${spentMin}/${bank.dailyCapMinutes}m)."
@@ -367,7 +367,7 @@ fun BlockerSettingsScreen(
                     }
                     if (!state.permissions.accessibility) {
                         Text(
-                            text = "Catatan Android 13-15: jika tombol Aksesibilitas terkunci (Setelan Terbatas), buka Info Aplikasi Scholarin -> ketuk titik 3 kanan atas -> Izinkan setelan terbatas.",
+                            text = "Catatan Android 13-15: jika tombol Aksesibilitas terkunci (Setelan Terbatas), buka Info Aplikasi Scholarin, ketuk titik 3 kanan atas, lalu pilih Izinkan setelan terbatas.",
                             style = MaterialTheme.typography.bodySmall,
                             color = LockInColors.Muted
                         )

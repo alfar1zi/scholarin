@@ -330,7 +330,7 @@ fun PronunciationStudioPanel(
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.weight(1f)
                         )
-                        Text("Turun ->", style = MaterialTheme.typography.labelSmall, color = WordOrangeInk, fontWeight = FontWeight.Bold)
+                        Text("Turun", style = MaterialTheme.typography.labelSmall, color = WordOrangeInk, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -537,7 +537,7 @@ fun PronunciationStudioPanel(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Fokus kata: \"${activeWord.spec.displayText}\" -> ${activeWord.spec.phoneticGuide} ${activeWord.spec.ipa}",
+                                text = "Fokus kata: \"${activeWord.spec.displayText}\" · ${activeWord.spec.phoneticGuide} ${activeWord.spec.ipa}",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = LockInColors.AccentHi,
                                 fontWeight = FontWeight.SemiBold,
@@ -934,7 +934,7 @@ fun PronunciationStudioPanel(
                         },
                         modifier = Modifier.weight(0.26f).height(48.dp)
                     ) {
-                        Text("Lanjut ->", style = MaterialTheme.typography.labelMedium, color = LockInColors.AccentHi, fontWeight = FontWeight.SemiBold)
+                        Text("Lanjut", style = MaterialTheme.typography.labelMedium, color = LockInColors.AccentHi, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -984,7 +984,7 @@ fun PronunciationStudioPanel(
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.weight(1f)
                             )
-                            Text("Masuk ->", style = MaterialTheme.typography.labelSmall, color = WordGreenInk, fontWeight = FontWeight.Bold)
+                            Text("Masuk", style = MaterialTheme.typography.labelSmall, color = WordGreenInk, fontWeight = FontWeight.Bold)
                         }
                     }
 
@@ -1052,7 +1052,7 @@ fun PronunciationStudioPanel(
                                 onClick = { onBridgeToDirectSpeaking(activeTrack) },
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text("Coba Langsung Speaking ->", color = LockInColors.OnAccent, fontWeight = FontWeight.SemiBold)
+                                Text("Coba Langsung Speaking", color = LockInColors.OnAccent, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }

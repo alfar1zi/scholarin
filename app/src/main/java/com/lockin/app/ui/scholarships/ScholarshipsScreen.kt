@@ -3,11 +3,22 @@ package com.lockin.app.ui.scholarships
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,11 +59,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lockin.app.R
@@ -65,10 +80,14 @@ import com.lockin.app.ui.FocusNavigationRequest
 import com.lockin.app.ui.MainUiState
 import com.lockin.app.ui.MainViewModel
 import com.lockin.app.ui.components.BentoTile
+import com.lockin.app.ui.components.CalmProgressBar
 import com.lockin.app.ui.components.CircularMetricRing
+import com.lockin.app.ui.components.DirectionalTabContent
+import com.lockin.app.ui.components.EmilEaseOut
 import com.lockin.app.ui.components.IosGroupDivider
 import com.lockin.app.ui.components.IosInsetGroup
 import com.lockin.app.ui.components.IosLargeHeader
+import com.lockin.app.ui.components.IosSectionLabel
 import com.lockin.app.ui.components.LiquidGlassButton
 import com.lockin.app.ui.components.LiquidGlassPrimaryButton
 import com.lockin.app.ui.components.OpalMineralBadge
@@ -76,6 +95,7 @@ import com.lockin.app.ui.components.PdfViewerDialog
 import com.lockin.app.ui.components.PhosphorIcon
 import com.lockin.app.ui.components.SegmentedPillBar
 import com.lockin.app.ui.components.StatusPill
+import com.lockin.app.ui.components.TintedHeroCard
 import com.lockin.app.ui.components.openUrlInChrome
 import com.lockin.app.ui.theme.LockInColors
 import java.io.File
@@ -176,139 +196,259 @@ fun ScholarshipsScreen(
     }
 
     val selectedEval = state.evaluatedScholarships.firstOrNull { it.scholarship.id == selectedScholarshipId }
-    if (selectedEval != null) {
-        val qualAudit = state.recursiveProfile.scholarshipAudits.firstOrNull { it.scholarshipId == selectedEval.scholarship.id }
-        ScholarshipDetailView(
-            evaluated = selectedEval,
-            qualificationAudit = qualAudit,
-            docs = state.documents.filter { it.scholarshipId == null || it.scholarshipId == selectedEval.scholarship.id },
-            vm = vm,
-            onLaunchMock = { mockId ->
-                vm.requestFocusNavigation(FocusNavigationRequest(subTab = 2, openMockId = mockId))
-                onNavigateToFocus()
-            },
-            onBack = { selectedScholarshipId = null }
-        )
-        return
-    }
-
     val eligibleList = state.evaluatedScholarships.filter { it.isEligibleNow }
     val lockedList = state.evaluatedScholarships.filter { !it.isEligibleNow }
+    val spotlight = eligibleList.filter { it.daysRemaining >= 0 }.minByOrNull { it.daysRemaining }
+        ?: state.evaluatedScholarships.filter { it.daysRemaining >= 0 }.minByOrNull { it.daysRemaining }
+        ?: state.evaluatedScholarships.firstOrNull()
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 20.dp),
-        contentPadding = PaddingValues(bottom = 112.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        item {
-            IosLargeHeader(
-                title = "Beasiswa",
-                trailing = {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(LockInColors.Surface)
-                            .border(0.75.dp, LockInColors.Hairline, CircleShape)
-                            .clickable { showFeedDialog = true },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        PhosphorIcon(R.drawable.ic_refresh, contentDescription = "Sync Feed", tint = LockInColors.Accent, size = 16.dp)
-                    }
-                }
-            )
-        }
-
-        if (state.settings.lastFeedStatus.isNotBlank()) {
-            item {
-                Text(state.settings.lastFeedStatus, style = MaterialTheme.typography.labelMedium, color = LockInColors.Accent)
+    AnimatedContent(
+        targetState = selectedEval,
+        transitionSpec = {
+            if (targetState != null) {
+                (slideInHorizontally(tween(220, easing = EmilEaseOut)) { it / 3 } + fadeIn(tween(180))) togetherWith
+                    (slideOutHorizontally(tween(160, easing = EmilEaseOut)) { -it / 6 } + fadeOut(tween(130)))
+            } else {
+                (slideInHorizontally(tween(200, easing = EmilEaseOut)) { -it / 6 } + fadeIn(tween(160))) togetherWith
+                    (slideOutHorizontally(tween(180, easing = EmilEaseOut)) { it / 3 } + fadeOut(tween(130)))
             }
-        }
-
-        item {
-            SegmentedPillBar(
-                options = listOf("Target", "Kalender", "Siap", "Vault"),
-                selectedIndex = activeTab,
-                onSelect = { activeTab = it }
+        },
+        label = "scholarshipDetailPush"
+    ) { detailTarget ->
+        if (detailTarget != null) {
+            val qualAudit = state.recursiveProfile.scholarshipAudits.firstOrNull { it.scholarshipId == detailTarget.scholarship.id }
+            ScholarshipDetailView(
+                evaluated = detailTarget,
+                qualificationAudit = qualAudit,
+                docs = state.documents.filter { it.scholarshipId == null || it.scholarshipId == detailTarget.scholarship.id },
+                vm = vm,
+                onLaunchMock = { mockId ->
+                    vm.requestFocusNavigation(FocusNavigationRequest(subTab = 2, openMockId = mockId))
+                    onNavigateToFocus()
+                },
+                onBack = { selectedScholarshipId = null }
             )
-        }
-
-        when (activeTab) {
-            0, 2 -> {
-                val list = if (activeTab == 0) state.evaluatedScholarships else eligibleList
-                item {
-                    IosInsetGroup {
-                        list.forEachIndexed { idx, ev ->
-                            val sch = ev.scholarship
-                            val ringColor = if (ev.isEligibleNow) LockInColors.Accent else LockInColors.Subtle
-                            val metaLine = buildString {
-                                append(sch.country)
-                                if (ev.daysRemaining >= 0) append(" · ${ev.daysRemaining}h lagi")
-                                else append(" · ${ev.docsReadyCount}/${ev.docsTotalCount} berkas")
-                            }
-
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { selectedScholarshipId = sch.id }
-                                    .padding(horizontal = 16.dp, vertical = 13.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                UniversityCrestBadge(sch.id)
-                                Spacer(Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = sch.name,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = LockInColors.Ink,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Spacer(Modifier.height(2.dp))
-                                    Text(
-                                        text = metaLine,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = LockInColors.Muted,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Spacer(Modifier.width(10.dp))
-                                CircularMetricRing(
-                                    progress = ev.completionPercent / 100f,
-                                    color = ringColor,
-                                    size = 40.dp,
-                                    strokeWidth = 3.5.dp,
-                                    centerText = "${ev.completionPercent}%"
-                                )
-                            }
-                            if (idx < list.lastIndex) {
-                                IosGroupDivider(startIndent = 76.dp)
-                            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 20.dp)
+            ) {
+                IosLargeHeader(
+                    title = "Beasiswa",
+                    trailing = {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(LockInColors.Surface)
+                                .border(0.75.dp, LockInColors.Hairline, CircleShape)
+                                .clickable { showFeedDialog = true },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            PhosphorIcon(R.drawable.ic_refresh, contentDescription = "Sinkron Info", tint = LockInColors.Accent, size = 16.dp)
                         }
                     }
+                )
+                if (state.settings.lastFeedStatus.isNotBlank()) {
+                    Text(state.settings.lastFeedStatus, style = MaterialTheme.typography.labelMedium, color = LockInColors.Accent)
+                }
+                Spacer(Modifier.height(10.dp))
+                SegmentedPillBar(
+                    options = listOf("Target", "Kalender", "Siap", "Vault"),
+                    selectedIndex = activeTab,
+                    onSelect = { activeTab = it }
+                )
+                Spacer(Modifier.height(12.dp))
+
+                DirectionalTabContent(
+                    targetState = activeTab,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    label = "scholarshipSubTab"
+                ) { tabIdx ->
+                    val haptic = LocalHapticFeedback.current
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(top = 4.dp, bottom = 112.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        when (tabIdx) {
+                            0, 2 -> {
+                                if (tabIdx == 0 && spotlight != null) {
+                                    item {
+                                        TintedHeroCard(
+                                            accentColor = LockInColors.LongBreak,
+                                            cornerRadius = 24.dp,
+                                            onClick = { selectedScholarshipId = spotlight.scholarship.id }
+                                        ) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    StatusPill(
+                                                        text = "Tenggat Terdekat",
+                                                        fg = LockInColors.LongBreak,
+                                                        bg = LockInColors.SurfacePure.copy(alpha = 0.9f)
+                                                    )
+                                                    if (spotlight.daysRemaining >= 0) {
+                                                        Text(
+                                                            "${spotlight.daysRemaining} hari lagi",
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            color = LockInColors.LongBreak,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                    }
+                                                }
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    UniversityCrestBadge(spotlight.scholarship.id)
+                                                    Spacer(Modifier.width(12.dp))
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            spotlight.scholarship.name,
+                                                            style = MaterialTheme.typography.titleMedium,
+                                                            color = LockInColors.Ink,
+                                                            fontWeight = FontWeight.Bold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Text(
+                                                            "${spotlight.scholarship.country} · ${spotlight.docsReadyCount}/${spotlight.docsTotalCount} berkas",
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            color = LockInColors.Muted,
+                                                            maxLines = 1
+                                                        )
+                                                    }
+                                                    Spacer(Modifier.width(10.dp))
+                                                    CircularMetricRing(
+                                                        progress = spotlight.completionPercent / 100f,
+                                                        color = LockInColors.LongBreak,
+                                                        size = 46.dp,
+                                                        strokeWidth = 3.8.dp,
+                                                        centerText = "${spotlight.completionPercent}%"
+                                                    )
+                                                }
+                                                CalmProgressBar(
+                                                    progress = spotlight.completionPercent / 100f,
+                                                    color = LockInColors.LongBreak,
+                                                    trackColor = LockInColors.SurfacePure.copy(alpha = 0.72f),
+                                                    height = 4.dp
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                val groups = if (tabIdx == 0) {
+                                    listOf(
+                                        "Siap Didaftarkan" to eligibleList,
+                                        "Dalam Persiapan" to lockedList
+                                    ).filter { it.second.isNotEmpty() }
+                                } else {
+                                    listOf("Siap Didaftarkan" to eligibleList).filter { it.second.isNotEmpty() }
+                                }
+
+                                groups.forEach { (groupTitle, list) ->
+                                    item {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            IosSectionLabel("$groupTitle (${list.size})")
+                                            IosInsetGroup {
+                                                list.forEachIndexed { idx, ev ->
+                                                    val sch = ev.scholarship
+                                                    val ringColor = if (ev.isEligibleNow) LockInColors.Accent else LockInColors.Subtle
+                                                    val metaLine = buildString {
+                                                        append(sch.country)
+                                                        if (ev.daysRemaining >= 0) append(" · ${ev.daysRemaining}h lagi")
+                                                        else append(" · ${ev.docsReadyCount}/${ev.docsTotalCount} berkas")
+                                                    }
+                                                    val rowInt = remember { MutableInteractionSource() }
+                                                    val rowPressed by rowInt.collectIsPressedAsState()
+                                                    val rowScale by animateFloatAsState(
+                                                        targetValue = if (rowPressed) 0.985f else 1f,
+                                                        animationSpec = spring(dampingRatio = 0.78f, stiffness = 540f),
+                                                        label = "schRowScale"
+                                                    )
+
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .graphicsLayer {
+                                                                scaleX = rowScale
+                                                                scaleY = rowScale
+                                                            }
+                                                            .clickable(
+                                                                interactionSource = rowInt,
+                                                                indication = null,
+                                                                onClick = {
+                                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                    selectedScholarshipId = sch.id
+                                                                }
+                                                            )
+                                                            .padding(horizontal = 16.dp, vertical = 13.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        UniversityCrestBadge(sch.id)
+                                                        Spacer(Modifier.width(12.dp))
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text(
+                                                                text = sch.name,
+                                                                style = MaterialTheme.typography.titleMedium,
+                                                                color = LockInColors.Ink,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                            Spacer(Modifier.height(2.dp))
+                                                            Text(
+                                                                text = metaLine,
+                                                                style = MaterialTheme.typography.labelMedium,
+                                                                color = LockInColors.Muted,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                        Spacer(Modifier.width(10.dp))
+                                                        CircularMetricRing(
+                                                            progress = ev.completionPercent / 100f,
+                                                            color = ringColor,
+                                                            size = 40.dp,
+                                                            strokeWidth = 3.5.dp,
+                                                            centerText = "${ev.completionPercent}%"
+                                                        )
+                                                    }
+                                                    if (idx < list.lastIndex) {
+                                                        IosGroupDivider(startIndent = 76.dp)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            1 -> item { ScholarshipCalendarView(state = state) }
+                            3 -> item {
+                                VaultAndAchievementsSection(
+                                    state = state,
+                                    vm = vm,
+                                    onAddAchievementClick = { showAddAchievementDialog = true }
+                                )
+                            }
+                        }
+                        item { Spacer(Modifier.height(92.dp)) }
+                    }
                 }
             }
-            1 -> item { ScholarshipCalendarView(state = state) }
-            3 -> item {
-                VaultAndAchievementsSection(
-                    state = state,
-                    vm = vm,
-                    onAddAchievementClick = { showAddAchievementDialog = true }
-                )
-            }
         }
-
-        item { Spacer(Modifier.height(92.dp)) }
     }
 
     if (showFeedDialog) {
         var url by remember(state.settings.scholarshipFeedUrl) { mutableStateOf(state.settings.scholarshipFeedUrl) }
         AlertDialog(
             onDismissRequest = { showFeedDialog = false },
-            title = { Text("Perbarui Feed Beasiswa S1") },
+            title = { Text("Sinkron Info Beasiswa") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -717,18 +857,68 @@ private fun ScholarshipDetailView(
         }
 
         item {
-            BentoTile(accentGlow = LockInColors.Accent) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Tenggat: ${WibTimeConverter.convertWindowToWib(scholarship.deadlineApprox)}", style = MaterialTheme.typography.titleMedium, color = LockInColors.AccentHi)
-                    if (scholarship.acceptanceRateText.isNotBlank()) {
-                        Text("Penerimaan: ${scholarship.acceptanceRateText}", style = MaterialTheme.typography.labelMedium, color = LockInColors.Ink, fontWeight = FontWeight.SemiBold)
+            TintedHeroCard(accentColor = if (evaluated.isEligibleNow) LockInColors.Accent else LockInColors.LongBreak, cornerRadius = 24.dp) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(LockInColors.SurfacePure.copy(alpha = 0.85f))
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text("Tenggat", style = MaterialTheme.typography.labelSmall, color = LockInColors.Subtle)
+                            Text(WibTimeConverter.convertWindowToWib(scholarship.deadlineApprox), style = MaterialTheme.typography.labelMedium, color = LockInColors.Ink, fontWeight = FontWeight.SemiBold, maxLines = 2)
+                        }
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(LockInColors.SurfacePure.copy(alpha = 0.85f))
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text("Penerimaan", style = MaterialTheme.typography.labelSmall, color = LockInColors.Subtle)
+                            Text(scholarship.acceptanceRateText.ifBlank { "Kompetitif" }, style = MaterialTheme.typography.labelMedium, color = LockInColors.Ink, fontWeight = FontWeight.SemiBold, maxLines = 2)
+                        }
                     }
-                    if (scholarship.interviewWindowWib.isNotBlank()) {
-                        Text("Interview: ${WibTimeConverter.convertWindowToWib(scholarship.interviewWindowWib)}", style = MaterialTheme.typography.labelMedium, color = LockInColors.Accent)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(LockInColors.SurfacePure.copy(alpha = 0.85f))
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text("Wawancara", style = MaterialTheme.typography.labelSmall, color = LockInColors.Subtle)
+                            Text(
+                                if (scholarship.interviewWindowWib.isNotBlank()) WibTimeConverter.convertWindowToWib(scholarship.interviewWindowWib) else "Sesuai portal",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = LockInColors.Ink,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2
+                            )
+                        }
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(LockInColors.SurfacePure.copy(alpha = 0.85f))
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text("Biaya", style = MaterialTheme.typography.labelSmall, color = LockInColors.Subtle)
+                            Text(scholarship.feeText, style = MaterialTheme.typography.labelMedium, color = LockInColors.Ink, fontWeight = FontWeight.SemiBold, maxLines = 2)
+                        }
                     }
-                    Text("Biaya: ${scholarship.feeText}", style = MaterialTheme.typography.bodyMedium, color = LockInColors.Ink)
-                    Text(evaluated.dynamicGateMessage, style = MaterialTheme.typography.bodyMedium, color = if (evaluated.isEligibleNow) LockInColors.Good else LockInColors.AccentHi)
-                    Text(scholarship.fitSummary, style = MaterialTheme.typography.bodyMedium, color = LockInColors.Muted)
+                    StatusPill(
+                        text = evaluated.dynamicGateMessage,
+                        fg = if (evaluated.isEligibleNow) LockInColors.Good else LockInColors.AccentHi,
+                        bg = LockInColors.SurfacePure.copy(alpha = 0.9f)
+                    )
+                    Text(scholarship.fitSummary, style = MaterialTheme.typography.bodySmall, color = LockInColors.Muted)
                 }
             }
         }
@@ -764,7 +954,7 @@ private fun ScholarshipDetailView(
                             onClick = { onLaunchMock(qualificationAudit.recommendedMockId) },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Uji Simulasi Mock Resmi untuk Beasiswa Ini", color = LockInColors.AccentHi, fontWeight = FontWeight.SemiBold)
+                            Text("Mulai Simulasi Ujian", color = LockInColors.AccentHi, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -807,19 +997,72 @@ private fun ScholarshipDetailView(
         }
 
         if (stages.isNotEmpty()) {
-            item { Text("Tahapan Seleksi", style = MaterialTheme.typography.titleMedium, color = LockInColors.Ink) }
-            items(stages, key = { it.order }) { st ->
-                BentoTile(onClick = { vm.toggleScholarshipStage(scholarship, st.order) }) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        PhosphorIcon(
-                            resId = if (st.completed) R.drawable.ic_check_circle else R.drawable.ic_circle,
-                            tint = if (st.completed) LockInColors.Good else LockInColors.Muted,
-                            size = 18.dp
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("${st.order}. ${st.title}", style = MaterialTheme.typography.titleMedium, color = LockInColors.Ink)
-                            Text(WibTimeConverter.convertWindowToWib(st.date), style = MaterialTheme.typography.labelMedium, color = LockInColors.Accent)
+            item { IosSectionLabel("Tahapan Seleksi") }
+            item {
+                IosInsetGroup {
+                    stages.forEachIndexed { idx, st ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Min)
+                                .clickable { vm.toggleScholarshipStage(scholarship, st.order) }
+                                .padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(24.dp)
+                                    .fillMaxHeight(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxHeight().width(2.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .width(1.6.dp)
+                                            .background(
+                                                if (idx == 0) Color.Transparent
+                                                else if (st.completed) LockInColors.Good.copy(alpha = 0.45f)
+                                                else LockInColors.Hairline
+                                            )
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .width(1.6.dp)
+                                            .background(
+                                                if (idx == stages.lastIndex) Color.Transparent
+                                                else if (st.completed) LockInColors.Good.copy(alpha = 0.45f)
+                                                else LockInColors.Hairline
+                                            )
+                                    )
+                                }
+                                PhosphorIcon(
+                                    resId = if (st.completed) R.drawable.ic_check_circle else R.drawable.ic_circle,
+                                    tint = if (st.completed) LockInColors.Good else LockInColors.Muted,
+                                    size = 18.dp
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f).padding(vertical = 12.dp)) {
+                                Text(
+                                    "${st.order}. ${st.title}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = if (st.completed) LockInColors.Muted else LockInColors.Ink,
+                                    textDecoration = if (st.completed) TextDecoration.LineThrough else TextDecoration.None
+                                )
+                                Text(
+                                    WibTimeConverter.convertWindowToWib(st.date),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (st.completed) LockInColors.Subtle else LockInColors.Accent
+                                )
+                            }
+                        }
+                        if (idx < stages.lastIndex) {
+                            IosGroupDivider(startIndent = 52.dp)
                         }
                     }
                 }

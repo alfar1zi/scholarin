@@ -4,10 +4,14 @@ import android.accounts.AccountManager
 import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +39,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableIntStateOf
@@ -45,9 +50,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,6 +74,7 @@ import com.lockin.app.ui.MainViewModel
 import com.lockin.app.ui.components.BentoTile
 import com.lockin.app.ui.components.CalmBottomSheet
 import com.lockin.app.ui.components.CalmProgressBar
+import com.lockin.app.ui.components.CompactSlidingToggle
 import com.lockin.app.ui.components.IosDisclosureRow
 import com.lockin.app.ui.components.IosGroupDivider
 import com.lockin.app.ui.components.IosInsetGroup
@@ -73,6 +82,7 @@ import com.lockin.app.ui.components.IosLargeHeader
 import com.lockin.app.ui.components.IosSectionLabel
 import com.lockin.app.ui.components.LiquidGlassButton
 import com.lockin.app.ui.components.LiquidGlassPrimaryButton
+import com.lockin.app.ui.components.MetricBentoCard
 import com.lockin.app.ui.components.PhosphorIcon
 import com.lockin.app.ui.components.StatusPill
 import com.lockin.app.ui.components.dayOfWeekLabel
@@ -180,87 +190,61 @@ fun RecapScreen(
             IosLargeHeader(
                 title = "Recap",
                 trailing = {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(LockInColors.SurfaceAlt)
-                            .border(0.75.dp, LockInColors.Hairline, RoundedCornerShape(50))
-                            .padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        listOf("7 Hari", "30 Hari").forEachIndexed { idx, label ->
-                            val selected = idx == periodIdx
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(if (selected) LockInColors.SurfacePure else LockInColors.SurfaceAlt)
-                                    .clickable { periodIdx = idx }
-                                    .padding(horizontal = 11.dp, vertical = 6.dp)
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (selected) LockInColors.Ink else LockInColors.Muted,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                                )
-                            }
-                        }
-                    }
+                    CompactSlidingToggle(
+                        options = "7 Hari" to "30 Hari",
+                        selectedIndex = periodIdx,
+                        onSelect = { periodIdx = it }
+                    )
                 }
             )
         }
 
-        // Apple Health-Style Clean 2x2 Metric Grid
+        // Apple Health-Style Clean 2x2 Metric Grid with icon badges & micro-ring
         item {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)
                 ) {
-                    BentoTile(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                        Column(verticalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxHeight()) {
-                            Text("Fokus", style = MaterialTheme.typography.labelMedium, color = LockInColors.Muted)
-                            Spacer(Modifier.height(10.dp))
-                            Text("${totalMinutes / 60}j ${totalMinutes % 60}m", style = MaterialTheme.typography.displaySmall, color = LockInColors.Ink)
-                            Text("${periodSessions.size} sesi", style = MaterialTheme.typography.labelMedium, color = LockInColors.Subtle)
-                        }
-                    }
-                    BentoTile(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                        Column(verticalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxHeight()) {
-                            Text("Streak", style = MaterialTheme.typography.labelMedium, color = LockInColors.Muted)
-                            Spacer(Modifier.height(10.dp))
-                            Text("$streakDays hari", style = MaterialTheme.typography.displaySmall, color = LockInColors.Ink)
-                            Text("Konsistensi", style = MaterialTheme.typography.labelMedium, color = LockInColors.Subtle)
-                        }
-                    }
+                    MetricBentoCard(
+                        label = "Fokus",
+                        value = "${totalMinutes / 60}j ${totalMinutes % 60}m",
+                        subtitle = "${periodSessions.size} sesi",
+                        iconRes = R.drawable.ic_timer,
+                        modifier = Modifier.weight(1f).fillMaxHeight()
+                    )
+                    MetricBentoCard(
+                        label = "Streak",
+                        value = "$streakDays hari",
+                        subtitle = "Konsistensi",
+                        iconRes = R.drawable.ic_fire,
+                        accentColor = LockInColors.LongBreak,
+                        accentBg = LockInColors.LongBreakBg,
+                        modifier = Modifier.weight(1f).fillMaxHeight()
+                    )
                 }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)
                 ) {
-                    BentoTile(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                        Column(verticalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxHeight()) {
-                            Text("Ditahan", style = MaterialTheme.typography.labelMedium, color = LockInColors.Muted)
-                            Spacer(Modifier.height(10.dp))
-                            Text("${blockedCount}x", style = MaterialTheme.typography.displaySmall, color = LockInColors.Ink)
-                            Text("Distraksi", style = MaterialTheme.typography.labelMedium, color = LockInColors.Subtle)
-                        }
-                    }
-                    BentoTile(
+                    MetricBentoCard(
+                        label = "Ditahan",
+                        value = "${blockedCount}x",
+                        subtitle = "Distraksi",
+                        iconRes = R.drawable.ic_shield_check,
+                        accentColor = LockInColors.ShortBreak,
+                        accentBg = LockInColors.ShortBreakBg,
+                        modifier = Modifier.weight(1f).fillMaxHeight()
+                    )
+                    MetricBentoCard(
+                        label = "Kesiapan",
+                        value = "$readinessPct%",
+                        subtitle = "Kesiapan Belajar",
+                        iconRes = R.drawable.ic_chart,
+                        ringPercent = readinessPct,
                         modifier = Modifier.weight(1f).fillMaxHeight(),
                         onClick = { showBktWeaknessSheet = true }
-                    ) {
-                        Column(verticalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxHeight()) {
-                            Text("Kesiapan", style = MaterialTheme.typography.labelMedium, color = LockInColors.Muted)
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                text = "$readinessPct%",
-                                style = MaterialTheme.typography.displaySmall,
-                                color = if (readinessPct > 0) LockInColors.AccentHi else LockInColors.Ink
-                            )
-                            Text("Model BKT", style = MaterialTheme.typography.labelMedium, color = LockInColors.Subtle)
-                        }
-                    }
+                    )
                 }
             }
         }
@@ -282,13 +266,13 @@ fun RecapScreen(
             }
         }
 
-        // Minimal iOS InsetGroupedList: All dense panels open cleanly in sheets on tap
+        // Semantic iOS InsetGroupedList: split cleanly into Analitik Belajar + Sistem & Perangkat
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                IosSectionLabel("Detail & Sistem")
+                IosSectionLabel("Analitik Belajar")
                 IosInsetGroup {
                     IosDisclosureRow(
-                        title = "Peta BKT & Kelemahan",
+                        title = "Peta Penguasaan & Titik Lemah",
                         subtitle = if (state.practiceAttempts.isEmpty() && state.oralRecordings.isEmpty()) {
                             "Mulai pemetaan awal untuk kalibrasi"
                         } else {
@@ -301,30 +285,12 @@ fun RecapScreen(
                     )
                     IosGroupDivider(startIndent = 62.dp)
                     IosDisclosureRow(
-                        title = "DNA Kesalahan & Audit Beasiswa",
+                        title = "Pola Kesalahan & Audit Beasiswa",
                         subtitle = state.recursiveProfile.evolutionLabel,
                         value = "${state.recursiveProfile.errorDna.count { it.status == "AKTIF_KRONIS" || it.status == "KAMBUH" }} kronis",
                         valueColor = if (state.recursiveProfile.errorDna.any { it.status == "AKTIF_KRONIS" || it.status == "KAMBUH" }) LockInColors.Urgent else LockInColors.Good,
                         leadingIconRes = R.drawable.ic_check_circle,
                         onClick = { showRecursiveDnaSheet = true }
-                    )
-                    IosGroupDivider(startIndent = 62.dp)
-                    IosDisclosureRow(
-                        title = "Cadangan & Ekspor JSON",
-                        subtitle = if (isSignedIn) "Profil lokal: ${state.settings.googleEmail}" else "Ekspor & pulihkan file JSON portabel",
-                        value = if (state.settings.lastBackupEpoch > 0L) "Tersimpan" else "Lokal",
-                        valueColor = if (state.settings.lastBackupEpoch > 0L) LockInColors.Good else LockInColors.Muted,
-                        leadingIconRes = R.drawable.ic_upload,
-                        onClick = { showBackupSheet = true }
-                    )
-                    IosGroupDivider(startIndent = 62.dp)
-                    IosDisclosureRow(
-                        title = "App Blocker",
-                        subtitle = "${state.blockerRules.count { it.isBlocked }} aplikasi diawasi",
-                        value = if (state.permissions.allGranted) "Aktif" else "Setup",
-                        valueColor = if (state.permissions.allGranted) LockInColors.Good else LockInColors.Amber,
-                        leadingIconRes = R.drawable.ic_shield,
-                        onClick = { onOpenBlocker?.invoke() ?: run { showBlockerSettings = true } }
                     )
                     IosGroupDivider(startIndent = 62.dp)
                     IosDisclosureRow(
@@ -334,6 +300,22 @@ fun RecapScreen(
                         valueColor = LockInColors.AccentHi,
                         leadingIconRes = R.drawable.ic_sparkles,
                         onClick = { showWidgetsSheet = true }
+                    )
+                }
+            }
+        }
+
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                IosSectionLabel("Sistem & Perangkat")
+                IosInsetGroup {
+                    IosDisclosureRow(
+                        title = "App Blocker",
+                        subtitle = "${state.blockerRules.count { it.isBlocked }} aplikasi diawasi",
+                        value = if (state.permissions.allGranted) "Aktif" else "Setup",
+                        valueColor = if (state.permissions.allGranted) LockInColors.Good else LockInColors.Amber,
+                        leadingIconRes = R.drawable.ic_shield,
+                        onClick = { onOpenBlocker?.invoke() ?: run { showBlockerSettings = true } }
                     )
                     IosGroupDivider(startIndent = 62.dp)
                     IosDisclosureRow(
@@ -347,6 +329,15 @@ fun RecapScreen(
                         valueColor = if (state.settings.geminiApiKey.isNotBlank()) LockInColors.Good else LockInColors.Muted,
                         leadingIconRes = R.drawable.ic_sparkles,
                         onClick = { showAiCoachSheet = true }
+                    )
+                    IosGroupDivider(startIndent = 62.dp)
+                    IosDisclosureRow(
+                        title = "Cadangan & Ekspor JSON",
+                        subtitle = if (isSignedIn) "Profil lokal: ${state.settings.googleEmail}" else "Ekspor & pulihkan file JSON portabel",
+                        value = if (state.settings.lastBackupEpoch > 0L) "Tersimpan" else "Lokal",
+                        valueColor = if (state.settings.lastBackupEpoch > 0L) LockInColors.Good else LockInColors.Muted,
+                        leadingIconRes = R.drawable.ic_upload,
+                        onClick = { showBackupSheet = true }
                     )
                     IosGroupDivider(startIndent = 62.dp)
                     IosDisclosureRow(
@@ -374,7 +365,7 @@ fun RecapScreen(
                     .padding(horizontal = 24.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("DNA Belajar Rekursif & Kualifikasi", style = MaterialTheme.typography.titleLarge, color = LockInColors.Ink)
+                Text("Pola Kesalahan & Kesiapan Beasiswa", style = MaterialTheme.typography.titleLarge, color = LockInColors.Ink)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -513,7 +504,7 @@ fun RecapScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Peta BKT & Kelemahan", style = MaterialTheme.typography.titleLarge, color = LockInColors.Ink)
+                    Text("Peta Penguasaan & Titik Lemah", style = MaterialTheme.typography.titleLarge, color = LockInColors.Ink)
                     StatusPill("${plan.overallReadinessPercent}% Siap")
                 }
                 Text(plan.headlineGuidance, style = MaterialTheme.typography.bodyMedium, color = LockInColors.Muted)
@@ -573,7 +564,7 @@ fun RecapScreen(
                     Text("• $pat", style = MaterialTheme.typography.bodySmall, color = LockInColors.Muted)
                 }
                 w.coachingRules.forEach { rule ->
-                    Text("-> $rule", style = MaterialTheme.typography.bodySmall, color = LockInColors.Ink)
+                    Text("• $rule", style = MaterialTheme.typography.bodySmall, color = LockInColors.Ink)
                 }
                 if (w.crossSkillInsight.isNotBlank()) {
                     Text(w.crossSkillInsight, style = MaterialTheme.typography.bodySmall, color = LockInColors.Muted)
@@ -1090,12 +1081,31 @@ private fun CalmFocusBarChart(
     // Round yMax up to a multiple of 3 so Y-axis gridlines [yMax, 2*yMax/3, yMax/3, 0] are strictly linear
     val yMax = ((rawMax + 2) / 3) * 3
     val ticks = listOf(yMax, (yMax * 2) / 3, yMax / 3, 0)
+    var selectedIdx by remember(buckets) { mutableStateOf<Int?>(null) }
+    var chartRevealed by remember(buckets) { mutableStateOf(false) }
+    val haptic = LocalHapticFeedback.current
+    LaunchedEffect(buckets) {
+        chartRevealed = true
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        AnimatedVisibility(visible = selectedIdx != null && !isEmpty) {
+            selectedIdx?.takeIf { it in buckets.indices }?.let { idx ->
+                val (lbl, hrs) = buckets[idx]
+                val totalMin = (hrs * 60f).toInt().coerceAtLeast(0)
+                val formatted = if (totalMin >= 60) "${totalMin / 60}j ${totalMin % 60}m" else "${totalMin}m"
+                StatusPill(
+                    text = "$lbl · $formatted fokus",
+                    fg = LockInColors.AccentHi,
+                    bg = LockInColors.AccentBg
+                )
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(132.dp)
+                .height(136.dp)
         ) {
             // Subtle horizontal reference gridlines + integer Y labels
             Column(
@@ -1125,7 +1135,7 @@ private fun CalmFocusBarChart(
 
             if (isEmpty) {
                 Text(
-                    text = "Belum ada sesi fokus pada periode ini",
+                    text = "Belum ada sesi tercatat. Mulai 15 menit hari ini.",
                     style = MaterialTheme.typography.labelMedium,
                     color = LockInColors.Subtle,
                     textAlign = TextAlign.Center,
@@ -1141,22 +1151,47 @@ private fun CalmFocusBarChart(
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.Bottom
                 ) {
-                    buckets.forEach { (_, hrs) ->
-                        val frac = (hrs / yMax.toFloat()).coerceIn(0f, 1f)
+                    buckets.forEachIndexed { idx, (_, hrs) ->
+                        val rawFrac = (hrs / yMax.toFloat()).coerceIn(0f, 1f)
+                        val targetFrac = if (chartRevealed && rawFrac > 0.01f) rawFrac.coerceAtLeast(0.06f) else 0f
+                        val animFrac by animateFloatAsState(
+                            targetValue = targetFrac,
+                            animationSpec = spring(
+                                dampingRatio = 0.72f,
+                                stiffness = (290f + idx * 24f)
+                            ),
+                            label = "focusBar_$idx"
+                        )
+                        val isSelected = selectedIdx == idx
+                        val barBrush = if (isSelected) {
+                            Brush.verticalGradient(listOf(LockInColors.AccentHi, LockInColors.Accent))
+                        } else {
+                            Brush.verticalGradient(listOf(androidx.compose.ui.graphics.Color(0xFF5D8171), LockInColors.Accent))
+                        }
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = {
+                                        if (rawFrac > 0.01f) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            selectedIdx = if (selectedIdx == idx) null else idx
+                                        }
+                                    }
+                                )
                                 .padding(horizontal = 6.dp),
                             contentAlignment = Alignment.BottomCenter
                         ) {
-                            if (frac > 0.01f) {
+                            if (animFrac > 0.005f) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .fillMaxHeight(frac.coerceAtLeast(0.06f))
-                                        .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 2.dp, bottomEnd = 2.dp))
-                                        .background(LockInColors.Accent)
+                                        .fillMaxHeight(animFrac)
+                                        .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp, bottomStart = 3.dp, bottomEnd = 3.dp))
+                                        .background(barBrush)
                                 )
                             }
                         }
@@ -1171,11 +1206,13 @@ private fun CalmFocusBarChart(
                 .padding(start = 30.dp, end = 6.dp),
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
-            buckets.forEach { (label, _) ->
+            buckets.forEachIndexed { idx, (label, _) ->
+                val isSelected = selectedIdx == idx
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelSmall,
-                    color = LockInColors.Subtle,
+                    color = if (isSelected) LockInColors.AccentHi else LockInColors.Subtle,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.weight(1f),
                     maxLines = 1

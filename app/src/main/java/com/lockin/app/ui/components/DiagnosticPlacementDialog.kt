@@ -479,7 +479,7 @@ fun DiagnosticPlacementDialog(
                                             )
                                         } else {
                                             Text(
-                                                text = "Ketuk untuk pembahasan visual ->",
+                                                text = "Ketuk untuk pembahasan visual",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = LockInColors.Accent,
                                                 fontWeight = FontWeight.SemiBold
@@ -518,7 +518,7 @@ fun DiagnosticPlacementDialog(
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text("ROADMAP TARGET NILAI", style = MaterialTheme.typography.labelSmall, color = LockInColors.ShortBreak)
                                     res.targetGapAdvice.forEach { line ->
-                                        Text("-> $line", style = MaterialTheme.typography.bodySmall, color = LockInColors.Muted)
+                                        Text("• $line", style = MaterialTheme.typography.bodySmall, color = LockInColors.Muted)
                                     }
                                 }
                             }

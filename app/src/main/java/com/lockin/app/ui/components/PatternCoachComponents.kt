@@ -31,6 +31,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.lockin.app.R
@@ -113,14 +115,15 @@ fun PatternChunkStrip(
             )
             if (onJumpWeakest != null) {
                 Text(
-                    text = "Ke Bagian Terlemah ->",
+                    text = "Lompat ke Terlemah",
                     style = MaterialTheme.typography.labelSmall,
                     color = LockInColors.Accent,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(LockInColors.AccentBg)
                         .clickable { onJumpWeakest() }
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .padding(horizontal = 9.dp, vertical = 4.dp)
                 )
             }
         }
@@ -154,17 +157,37 @@ fun PatternChunkStrip(
                     (st?.attempts ?: 0) > 0 -> " $pct%"
                     else -> ""
                 }
+                val pillShape = RoundedCornerShape(999.dp)
+                val haptic = LocalHapticFeedback.current
+                val chInteraction = remember { MutableInteractionSource() }
+                val chPressed by chInteraction.collectIsPressedAsState()
+                val chScale by animateFloatAsState(
+                    targetValue = if (chPressed) 0.94f else 1f,
+                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
+                    label = "chunkScale"
+                )
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
+                        .graphicsLayer {
+                            scaleX = chScale
+                            scaleY = chScale
+                        }
+                        .clip(pillShape)
                         .background(bg)
                         .border(
                             0.75.dp,
                             if (active) LockInColors.Accent else LockInColors.Hairline,
-                            RoundedCornerShape(12.dp)
+                            pillShape
                         )
-                        .clickable { onSelect(ch) }
-                        .padding(horizontal = 11.dp, vertical = 7.dp)
+                        .clickable(
+                            interactionSource = chInteraction,
+                            indication = null,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelect(ch)
+                            }
+                        )
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
                 ) {
                     Text(
                         text = "${ch.shortLabel}$badge",
@@ -221,12 +244,25 @@ fun PatternRecipeCard(
                     color = if (masteryState?.status == "STUCK") LockInColors.Urgent else LockInColors.AccentHi
                 )
             }
-            Text(
-                text = if (expanded) "Ringkas" else "Buka Pola",
-                style = MaterialTheme.typography.labelSmall,
-                color = LockInColors.Accent,
-                fontWeight = FontWeight.SemiBold
+            val chevronRot by animateFloatAsState(
+                targetValue = if (expanded) 90f else 0f,
+                animationSpec = spring(dampingRatio = 0.76f, stiffness = 460f),
+                label = "recipeChevron"
             )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = if (expanded) "Ringkas" else "Buka Pola",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = LockInColors.Accent,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Box(modifier = Modifier.graphicsLayer { rotationZ = chevronRot }) {
+                    PhosphorIcon(R.drawable.ic_caret_right, tint = LockInColors.Accent, size = 12.dp)
+                }
+            }
         }
 
         AnimatedVisibility(visible = expanded) {
@@ -423,7 +459,7 @@ fun PatternChunkAuditCard(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = if (evaluation.passed) "Lanjut ke Pecahan Berikutnya ->" else "Pindah ke Pecahan Berikutnya ->",
+                    text = if (evaluation.passed) "Lanjut ke Pecahan Berikutnya" else "Pindah ke Pecahan Berikutnya",
                     color = LockInColors.AccentHi,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -542,7 +578,7 @@ fun StemMicroCheckpointsCard(
             if (activeStageIdx < checkpoints.lastIndex) {
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "Lanjut ke Tahap ${activeStageIdx + 2} ->",
+                    text = "Lanjut ke Tahap ${activeStageIdx + 2}",
                     style = MaterialTheme.typography.labelMedium,
                     color = LockInColors.AccentHi,
                     fontWeight = FontWeight.SemiBold,

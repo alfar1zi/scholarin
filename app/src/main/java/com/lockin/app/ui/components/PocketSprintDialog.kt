@@ -143,7 +143,7 @@ fun PocketSprintDialog(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        "Tanpa buku & laptop · 1 jempol · +${bankSnapshot.quizRewardMinutes}m Dompet Sosmed",
+                        "1 soal cepat tanpa buku · +${bankSnapshot.quizRewardMinutes}m kuota sosmed",
                         style = MaterialTheme.typography.labelSmall,
                         color = LockInColors.AccentHi
                     )
@@ -212,7 +212,12 @@ fun PocketSprintDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                when (modeTab) {
+                DirectionalTabContent(
+                    targetState = modeTab,
+                    label = "pocketSprintTab"
+                ) { activeModeTab ->
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        when (activeModeTab) {
                     // 0. STEM KILAT (1-thumb T1 + T2 Pattern Checkpoints, zero paper needed)
                     0 -> {
                         val problem = remember(targetNodeId, targetLevel, roundSeed) {
@@ -518,6 +523,8 @@ fun PocketSprintDialog(
                                 }
                             }
                         }
+                    }
+                }
                     }
                 }
             }
